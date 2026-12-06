@@ -10,7 +10,7 @@ pub fn print_banner() {
         "\x1b[1;36m========================================================================\x1b[0m"
     );
     println!(
-        "\x1b[1;32m   BICYCLE-SHARING SYSTEM DISTRICTING OPTIMIZER (SOTA CLEAN ARCH)       \x1b[0m"
+        "\x1b[1;32m   BICYCLE-SHARING SYSTEM DISTRICTING AND HUB-LOCATION OPTIMIZER        \x1b[0m"
     );
     println!(
         "\x1b[1;36m========================================================================\x1b[0m"

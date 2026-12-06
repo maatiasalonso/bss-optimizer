@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
 #[command(name = "bss-optimizer")]
-#[command(about = "SOTA Clean Architecture Districting & Rebalancing Optimizer for Bike-Sharing Systems", long_about = None)]
+#[command(about = "Districting and hub-location optimizer for bike-sharing systems", long_about = None)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,

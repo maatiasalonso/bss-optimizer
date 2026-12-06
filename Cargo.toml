@@ -3,7 +3,7 @@ name = "bss-optimizer"
 version = "0.2.0"
 edition = "2021"
 authors = ["Matias San Martin"]
-description = "SOTA Clean Architecture Bicycle-Sharing System (BSS) Districting & Rebalancing Optimizer in Rust"
+description = "Districting and hub-location optimizer for bicycle-sharing systems, in Rust"
 
 [dependencies]
 good_lp = { version = "1.15", default-features = false, features = ["highs"] }

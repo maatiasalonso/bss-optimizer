@@ -74,7 +74,7 @@ pub fn export_districts_geojson<P: AsRef<Path>>(
 
     let geojson: Value = json!({
         "type": "FeatureCollection",
-        "name": "BSS_Ecobici_Districts_SOTA",
+        "name": "BSS_Ecobici_Districts",
         "features": features
     });
 
