@@ -1,6 +1,6 @@
 use bss_optimizer::application::ports::{RunRecord, RunRepositoryPort, SpatialClustererPort};
 use bss_optimizer::application::use_cases::{
-    BenchmarkConfig, BenchmarkUseCase, OptimizationConfig, OptimizeDistrictingUseCase,
+    BenchmarkConfig, BenchmarkUseCase, OptimizationConfig, OptimizeDistrictingUseCase, OptimizeError,
 };
 use bss_optimizer::infrastructure::clustering::{
     BalancedKMeansClusterer, ManualGridClusterer, NaiveKMeansClusterer,
@@ -16,6 +16,14 @@ use bss_optimizer::presentation::views::{
 };
 use clap::Parser;
 use indicatif::{ProgressBar, ProgressStyle};
+
+/// Prints the error and exits non-zero, so an infeasible setting never panics.
+fn exit_on_optimize_error<T>(result: Result<T, OptimizeError>) -> T {
+    result.unwrap_or_else(|error| {
+        eprintln!("error: {error}");
+        std::process::exit(1);
+    })
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
@@ -97,11 +105,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 config,
             );
 
-            let output = use_case.execute(move |iter, _total, best_dist, improved| {
+            let output = exit_on_optimize_error(use_case.execute(move |iter, _total, best_dist, improved| {
                 pb_clone.set_position(iter as u64);
                 let tag = if improved { " \x1b[32m▲ (Improved!)\x1b[0m" } else { "" };
                 pb_clone.set_message(format!("{} m{}", best_dist.0, tag));
-            });
+            }));
             pb.finish_with_message(format!("Final FO: {}", output.solution.total_distance));
 
             println!("\n\x1b[1;33m>>> OPTIMIZATION COMPLETED SUCCESSFULLY <<<\x1b[0m\n");
@@ -157,6 +165,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &geojson_path,
             )?;
             println!("\x1b[32m✓ Exported interactive GeoJSON map:\x1b[0m {:?} (Ready for geojson.io)", geojson_path);
+
+            if output.constraint_violations.is_empty() {
+                println!("Constraint check: feasible (alpha {balance}, beta {priority})");
+            } else {
+                eprintln!(
+                    "Constraint check: {} violation(s)",
+                    output.constraint_violations.len()
+                );
+                for violation in &output.constraint_violations {
+                    eprintln!("{violation}");
+                }
+                std::process::exit(1);
+            }
         }
 
         Commands::List { db_path } => {
@@ -249,7 +270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     config,
                 );
 
-                let output = use_case.execute(|_, _, _, _| {});
+                let output = exit_on_optimize_error(use_case.execute(|_, _, _, _| {}));
 
                 // Persist run in SQLite
                 let run_record = RunRecord {
@@ -337,7 +358,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
             );
 
-            let benchmark_rows = benchmark_use_case.execute(&clusterers, runs, iterations);
+            let benchmark_rows =
+                exit_on_optimize_error(benchmark_use_case.execute(&clusterers, runs, iterations));
             render_benchmark_table(&benchmark_rows);
         }
     }

@@ -1,12 +1,44 @@
 use crate::application::ports::{AssignmentSolverPort, IterationLog};
 use crate::domain::{
-    DistanceMatrix, DistrictingSolution, Meters, ReachabilityMap, Station, StationIndex,
+    find_constraint_violations, ConstraintCheckInput, ConstraintViolation, DistanceMatrix,
+    DistrictingSolution, Meters, ReachabilityMap, Station, StationIndex,
 };
 use rand::prelude::*;
 use rand::rngs::StdRng;
 use rayon::prelude::*;
 use std::collections::HashSet;
 use std::time::Instant;
+
+/// Bound on random hub sets tried before giving up on an initial solution.
+const MAX_INITIAL_SOLUTION_ATTEMPTS: usize = 2000;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum OptimizeError {
+    NoFeasibleInitialSolution {
+        balance: f64,
+        priority: i32,
+        num_clusters: usize,
+        attempts: usize,
+    },
+}
+
+impl std::fmt::Display for OptimizeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoFeasibleInitialSolution {
+                balance,
+                priority,
+                num_clusters,
+                attempts,
+            } => write!(
+                f,
+                "no feasible initial solution for alpha (balance) = {balance}, beta (priority) = {priority}, K = {num_clusters} after {attempts} hub sets; relax alpha or beta, or change K"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for OptimizeError {}
 
 #[derive(Debug, Clone)]
 pub struct OptimizationConfig {
@@ -26,6 +58,7 @@ pub struct OptimizationOutput {
     pub num_improvements: usize,
     pub runtime_ms: u64,
     pub iterations: Vec<IterationLog>,
+    pub constraint_violations: Vec<ConstraintViolation>,
 }
 
 pub struct OptimizeDistrictingUseCase<'a> {
@@ -69,7 +102,10 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
         }
     }
 
-    fn find_initial_solution(&self, rng: &mut StdRng) -> (Vec<StationIndex>, DistrictingSolution) {
+    fn find_initial_solution(
+        &self,
+        rng: &mut StdRng,
+    ) -> Result<(Vec<StationIndex>, DistrictingSolution), OptimizeError> {
         let k = self.cluster_partitions.len();
         let num_stations = self.stations.len();
         let mut attempts = 0;
@@ -96,12 +132,17 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
                     self.config.priority,
                     self.config.allprior,
                 ) {
-                    return (hubs, sol);
+                    return Ok((hubs, sol));
                 }
             }
 
-            if attempts > 2000 {
-                panic!("Failed to find an initial feasible solution. Check tolerance constraints.");
+            if attempts >= MAX_INITIAL_SOLUTION_ATTEMPTS {
+                return Err(OptimizeError::NoFeasibleInitialSolution {
+                    balance: self.config.balance,
+                    priority: self.config.priority,
+                    num_clusters: k,
+                    attempts,
+                });
             }
         }
     }
@@ -164,14 +205,14 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
         candidates
     }
 
-    pub fn execute<F>(&self, mut on_progress: F) -> OptimizationOutput
+    pub fn execute<F>(&self, mut on_progress: F) -> Result<OptimizationOutput, OptimizeError>
     where
         F: FnMut(usize, usize, Meters, bool),
     {
         let start_time = Instant::now();
         let mut rng = StdRng::seed_from_u64(self.config.seed);
 
-        let (mut current_hubs, current_sol) = self.find_initial_solution(&mut rng);
+        let (mut current_hubs, current_sol) = self.find_initial_solution(&mut rng)?;
         let initial_objective = current_sol.total_distance;
         let mut best_solution = current_sol;
         let mut best_objective = initial_objective;
@@ -258,12 +299,22 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
 
         let total_runtime_ms = start_time.elapsed().as_millis() as u64;
 
-        OptimizationOutput {
+        let constraint_violations = find_constraint_violations(&ConstraintCheckInput {
+            solution: &best_solution,
+            stations: self.stations,
+            balance_ratio: self.config.balance,
+            priority_tolerance: self.config.priority,
+            num_clusters: self.cluster_partitions.len(),
+            all_priorities: self.config.allprior,
+        });
+
+        Ok(OptimizationOutput {
             solution: best_solution,
             initial_objective,
             num_improvements,
             runtime_ms: total_runtime_ms,
             iterations: iterations_log,
-        }
+            constraint_violations,
+        })
     }
 }

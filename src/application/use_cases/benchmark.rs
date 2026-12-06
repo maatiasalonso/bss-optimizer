@@ -1,4 +1,4 @@
-use super::optimize::{OptimizationConfig, OptimizeDistrictingUseCase};
+use super::optimize::{OptimizationConfig, OptimizeDistrictingUseCase, OptimizeError};
 use crate::application::ports::{AssignmentSolverPort, SpatialClustererPort};
 use crate::domain::{DistanceMatrix, Meters, ReachabilityMap, Station};
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,7 @@ impl<'a> BenchmarkUseCase<'a> {
         clusterers: &[&dyn SpatialClustererPort],
         runs_per_clusterer: usize,
         iterations_per_run: usize,
-    ) -> Vec<BenchmarkRow> {
+    ) -> Result<Vec<BenchmarkRow>, OptimizeError> {
         let mut results = Vec::new();
 
         for &clusterer in clusterers {
@@ -97,7 +97,7 @@ impl<'a> BenchmarkUseCase<'a> {
                     config,
                 );
 
-                let out = use_case.execute(|_, _, _, _| {});
+                let out = use_case.execute(|_, _, _, _| {})?;
                 best_scores.push(out.solution.total_distance.0);
                 avg_radii.push(out.solution.avg_radius);
                 runtimes.push(out.runtime_ms as f64 / 1000.0);
@@ -117,6 +117,6 @@ impl<'a> BenchmarkUseCase<'a> {
             });
         }
 
-        results
+        Ok(results)
     }
 }

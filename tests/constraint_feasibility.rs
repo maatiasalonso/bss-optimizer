@@ -1,0 +1,236 @@
+use bss_optimizer::application::ports::{AssignmentSolverPort, SpatialClustererPort};
+use bss_optimizer::application::use_cases::{
+    OptimizationConfig, OptimizeDistrictingUseCase, OptimizeError,
+};
+use bss_optimizer::domain::{
+    find_constraint_violations, ConstraintCheckInput, ConstraintKind, DistrictingSolution,
+    PriorityTier, Station, StationIndex,
+};
+use bss_optimizer::infrastructure::clustering::BalancedKMeansClusterer;
+use bss_optimizer::infrastructure::data_loader::{load_instance_from_files, ParsedInstance};
+use bss_optimizer::infrastructure::solver::HighsAssignmentSolver;
+use std::path::Path;
+use std::process::Command;
+
+const DEFAULT_BALANCE: f64 = 0.2;
+const DEFAULT_PRIORITY: i32 = 5;
+const SMALL_INSTANCE_PATH: &str = "data/PT_V1.dat";
+const GEODATA_PATH: &str = "data/geodata.txt";
+const SEED: u64 = 42;
+const IMPOSSIBLE_BALANCE: f64 = -1.0;
+
+fn load_small_instance() -> ParsedInstance {
+    load_instance_from_files(Path::new(SMALL_INSTANCE_PATH), Path::new(GEODATA_PATH))
+        .expect("small instance must load")
+}
+
+fn build_solution(instance: &ParsedInstance, assignments: &[StationIndex]) -> DistrictingSolution {
+    let mut hubs: Vec<StationIndex> = assignments.to_vec();
+    hubs.sort_unstable();
+    hubs.dedup();
+    DistrictingSolution::build(&hubs, assignments, &instance.stations, &instance.distances)
+}
+
+fn check(
+    solution: &DistrictingSolution,
+    stations: &[Station],
+    balance_ratio: f64,
+    priority_tolerance: i32,
+    all_priorities: bool,
+) -> Vec<bss_optimizer::domain::ConstraintViolation> {
+    find_constraint_violations(&ConstraintCheckInput {
+        solution,
+        stations,
+        balance_ratio,
+        priority_tolerance,
+        num_clusters: solution.hubs.len(),
+        all_priorities,
+    })
+}
+
+fn everything_to_first_hub(instance: &ParsedInstance, hub_count: usize) -> DistrictingSolution {
+    // Hubs are the first stations; every station is assigned to hub 0, the rest hold only themselves.
+    let hub_zero = StationIndex(0);
+    let assignments: Vec<StationIndex> = (0..instance.stations.len())
+        .map(|station| {
+            if station < hub_count {
+                StationIndex(station)
+            } else {
+                hub_zero
+            }
+        })
+        .collect();
+    build_solution(instance, &assignments)
+}
+
+#[test]
+fn solver_output_at_instance_defaults_has_no_violations() {
+    let instance = load_small_instance();
+    let solver = HighsAssignmentSolver::new(
+        &instance.stations,
+        &instance.distances,
+        &instance.reachability,
+        &instance.priority_buckets,
+        instance.dmax,
+    );
+    let partitions =
+        BalancedKMeansClusterer.partition(&instance.stations, instance.num_clusters, SEED);
+    let config = OptimizationConfig {
+        max_iterations: 1,
+        neighborhood_structure: vec![1],
+        neighborhood_size: 1,
+        balance: DEFAULT_BALANCE,
+        priority: DEFAULT_PRIORITY,
+        allprior: false,
+        seed: SEED,
+    };
+    let output = OptimizeDistrictingUseCase::new(
+        &instance.stations,
+        &instance.distances,
+        &instance.reachability,
+        instance.dmax,
+        &partitions,
+        &solver as &dyn AssignmentSolverPort,
+        config,
+    )
+    .execute(|_, _, _, _| {})
+    .expect("small instance has a feasible start at 0.2 / 5");
+
+    assert!(
+        output.constraint_violations.is_empty(),
+        "violations: {:?}",
+        output.constraint_violations
+    );
+}
+
+#[test]
+fn alpha_violation_reports_district_and_measured_value() {
+    let instance = load_small_instance();
+    let solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let violations = check(&solution, &instance.stations, 0.0, i32::MAX, false);
+
+    let hub_zero_district = &solution.districts[0];
+    let sum_plus: i32 = hub_zero_district
+        .member_stations
+        .iter()
+        .map(|m| instance.stations[m.0].r_plus)
+        .sum();
+    let sum_minus: i32 = hub_zero_district
+        .member_stations
+        .iter()
+        .map(|m| instance.stations[m.0].r_minus)
+        .sum();
+    let expected = f64::from((sum_plus - sum_minus).abs()) / f64::from(sum_plus + sum_minus);
+
+    let found = violations
+        .iter()
+        .find(|v| v.district_index == 0 && v.constraint == ConstraintKind::Balance)
+        .expect("district 0 must break alpha");
+    assert!((found.measured_value - expected).abs() < 1e-9);
+    assert!(expected > 0.0);
+}
+
+#[test]
+fn beta_violation_reports_district_and_measured_value() {
+    let instance = load_small_instance();
+    let solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let violations = check(&solution, &instance.stations, 1.0, 0, false);
+
+    let tier_one_total = instance
+        .stations
+        .iter()
+        .filter(|s| s.priority == PriorityTier::Tier1)
+        .count();
+    let target = tier_one_total / instance.num_clusters;
+    let district_count = solution.districts[0]
+        .member_stations
+        .iter()
+        .filter(|m| instance.stations[m.0].priority == PriorityTier::Tier1)
+        .count();
+    let expected = district_count.abs_diff(target) as f64;
+
+    let found = violations
+        .iter()
+        .find(|v| {
+            v.district_index == 0
+                && v.constraint == ConstraintKind::Priority { tier: PriorityTier::Tier1 }
+        })
+        .expect("district 0 must break beta");
+    assert!((found.measured_value - expected).abs() < f64::EPSILON);
+    assert!(expected > 0.0);
+}
+
+#[test]
+fn balance_of_one_passes_alpha_for_any_assignment() {
+    let instance = load_small_instance();
+    let solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let violations = check(&solution, &instance.stations, 1.0, i32::MAX, false);
+    assert!(violations.is_empty(), "violations: {violations:?}");
+}
+
+#[derive(Debug)]
+struct NeverFeasibleSolver;
+
+impl AssignmentSolverPort for NeverFeasibleSolver {
+    fn solve(&self, _: &[StationIndex], _: f64, _: i32, _: bool) -> Option<DistrictingSolution> {
+        None
+    }
+}
+
+#[test]
+fn impossible_setting_returns_error_naming_alpha_beta_and_k() {
+    let instance = load_small_instance();
+    let partitions =
+        BalancedKMeansClusterer.partition(&instance.stations, instance.num_clusters, SEED);
+    let config = OptimizationConfig {
+        max_iterations: 1,
+        neighborhood_structure: vec![1],
+        neighborhood_size: 1,
+        balance: IMPOSSIBLE_BALANCE,
+        priority: 0,
+        allprior: false,
+        seed: SEED,
+    };
+    let error = OptimizeDistrictingUseCase::new(
+        &instance.stations,
+        &instance.distances,
+        &instance.reachability,
+        instance.dmax,
+        &partitions,
+        &NeverFeasibleSolver,
+        config,
+    )
+    .execute(|_, _, _, _| {})
+    .expect_err("no solver result means no feasible start");
+
+    assert!(matches!(error, OptimizeError::NoFeasibleInitialSolution { .. }));
+    let message = error.to_string();
+    assert!(message.contains(&format!("alpha (balance) = {IMPOSSIBLE_BALANCE}")), "{message}");
+    assert!(message.contains("beta (priority) = 0"), "{message}");
+    assert!(message.contains(&format!("K = {}", instance.num_clusters)), "{message}");
+}
+
+#[test]
+fn impossible_setting_exits_non_zero_without_panic() {
+    let output = Command::new(env!("CARGO_BIN_EXE_bss-optimizer"))
+        .args([
+            "run",
+            "--dat-path",
+            SMALL_INSTANCE_PATH,
+            "--geo-path",
+            GEODATA_PATH,
+            "--db-path",
+            "/tmp/constraint_feasibility_unused.db",
+            "--balance=-1",
+            "--priority",
+            "0",
+            "--iterations",
+            "1",
+        ])
+        .output()
+        .expect("binary must start");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(stderr.contains("alpha") && stderr.contains("beta") && stderr.contains("K ="), "{stderr}");
+}
