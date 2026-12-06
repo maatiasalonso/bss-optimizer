@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 const README_PATH: &str = "README.md";
 const ARCHITECTURE_PATH: &str = "ARCHITECTURE.md";
 const AGENTS_PATH: &str = "AGENTS.md";
+const CONTRIBUTING_PATH: &str = "CONTRIBUTING.md";
+const LINT_QUOTING_DOCUMENT_PATHS: [&str; 2] = [AGENTS_PATH, CONTRIBUTING_PATH];
 const CARGO_TOML_PATH: &str = "Cargo.toml";
 const BENCHMARK_FILE_PATH: &str = "benchmarks/paper-grid.json";
 const ADR_DIRECTORY_PATH: &str = "docs/adr";
@@ -33,6 +35,7 @@ const CI_JOB_NAME_LINE: &str = "name: Build, Test & Lint";
 const CI_JOB_INDENT: usize = 2;
 const CI_RUN_PREFIX: &str = "run:";
 const CI_TEST_COMMAND: &str = "cargo test";
+const CI_FORMAT_CHECK_COMMAND: &str = "cargo fmt --check";
 const CI_CLIPPY_COMMAND: &str = "cargo clippy";
 const CI_DENY_WARNINGS_FLAG: &str = "-D warnings";
 const CI_CONTINUE_ON_ERROR: &str = "continue-on-error";
@@ -127,23 +130,25 @@ fn extract_agents_lint_lines(agents_text: &str) -> Vec<String> {
 #[test]
 fn agents_lint_block_equals_cargo_toml_lint_tables() {
     let cargo_lines = extract_cargo_lint_lines(&read_repository_text(CARGO_TOML_PATH));
-    let agents_lines = extract_agents_lint_lines(&read_repository_text(AGENTS_PATH));
     assert!(
         !cargo_lines.is_empty(),
         "{CARGO_TOML_PATH} has no [lints.*] tables; the gate would pass on nothing. Restore the lint tables."
     );
-    assert!(
-        !agents_lines.is_empty(),
-        "{AGENTS_PATH} has no toml block starting at {LINTS_FIRST_TABLE_HEADER}. Quote the lint tables of \
-         {CARGO_TOML_PATH} in a toml code block in {AGENTS_PATH}."
-    );
-    assert!(
-        cargo_lines == agents_lines,
-        "DRIFT: the lints block in {AGENTS_PATH} differs from the [lints] tables in {CARGO_TOML_PATH}.\n\
-         {CARGO_TOML_PATH}: {cargo_lines:?}\n{AGENTS_PATH}: {agents_lines:?}\n\
-         Copy the [lints.*] tables of {CARGO_TOML_PATH} verbatim into the toml block in {AGENTS_PATH} \
-         (section 2.B). If the lint change was not intended, revert {CARGO_TOML_PATH} instead."
-    );
+    for document_path in LINT_QUOTING_DOCUMENT_PATHS {
+        let document_lines = extract_agents_lint_lines(&read_repository_text(document_path));
+        assert!(
+            !document_lines.is_empty(),
+            "{document_path} has no toml block starting at {LINTS_FIRST_TABLE_HEADER}. Quote the lint tables of \
+             {CARGO_TOML_PATH} in a toml code block in {document_path}."
+        );
+        assert!(
+            cargo_lines == document_lines,
+            "DRIFT: the lints block in {document_path} differs from the [lints] tables in {CARGO_TOML_PATH}.\n\
+             {CARGO_TOML_PATH}: {cargo_lines:?}\n{document_path}: {document_lines:?}\n\
+             Copy the [lints.*] tables of {CARGO_TOML_PATH} verbatim into the toml block in {document_path}. \
+             If the lint change was not intended, revert {CARGO_TOML_PATH} instead."
+        );
+    }
 }
 
 // Gate 3: defaults stated in the README against the clap definition of `run`.
@@ -188,6 +193,8 @@ fn readme_run_option_lines(readme_text: &str) -> Vec<ReadmeOptionLine> {
         .collect()
 }
 
+// Reason: outer None means the flag is absent, inner None means it has no default.
+#[allow(clippy::option_option)]
 fn clap_default_of_run_option(long_flag: &str) -> Option<Option<String>> {
     let command = Cli::command();
     let run_command = command.find_subcommand(RUN_SUBCOMMAND_NAME)?;
@@ -335,6 +342,8 @@ fn claim_matcher_flags_claims_and_spares_honest_negations() {
 // Gate 5: every ADR is linked from ARCHITECTURE.md.
 
 #[test]
+// Reason: ADR files are lowercase .md by repository convention.
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
 fn every_adr_is_linked_from_architecture() {
     let architecture_text = read_repository_text(ARCHITECTURE_PATH);
     let mut adr_file_names: Vec<String> = std::fs::read_dir(repository_file(ADR_DIRECTORY_PATH))
@@ -409,6 +418,11 @@ fn ci_workflow_keeps_its_test_and_clippy_job_strict() {
         run_commands.iter().any(|command| command.starts_with(CI_TEST_COMMAND)),
         "GATE WEAKENED: job {CI_JOB_NAME_LINE:?} in {CI_WORKFLOW_PATH} no longer runs {CI_TEST_COMMAND}. \
          Restore a step with run: {CI_TEST_COMMAND}."
+    );
+    assert!(
+        run_commands.iter().any(|command| command.starts_with(CI_FORMAT_CHECK_COMMAND)),
+        "GATE WEAKENED: job {CI_JOB_NAME_LINE:?} in {CI_WORKFLOW_PATH} no longer runs {CI_FORMAT_CHECK_COMMAND}. \
+         Restore a step with run: {CI_FORMAT_CHECK_COMMAND}."
     );
     assert!(
         run_commands.iter().any(|command| {

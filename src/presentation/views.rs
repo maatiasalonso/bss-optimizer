@@ -58,9 +58,11 @@ pub fn render_districts_table(solution: &DistrictingSolution) {
             Cell::new(p_str),
         ]));
     }
-    println!("{}", table);
+    println!("{table}");
 }
 
+// Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+#[allow(clippy::cast_precision_loss)]
 pub fn render_summary_table(
     initial_obj_m: u32,
     best_obj_m: u32,
@@ -76,27 +78,24 @@ pub fn render_summary_table(
         .set_header(vec!["Optimization Metric", "Value"]);
 
     let imp_pct = if initial_obj_m > 0 {
-        ((initial_obj_m as f64 - best_obj_m as f64) / initial_obj_m as f64) * 100.0
+        ((f64::from(initial_obj_m) - f64::from(best_obj_m)) / f64::from(initial_obj_m)) * 100.0
     } else {
         0.0
     };
 
-    summary_table.add_row(vec![
-        "Initial Distance (FO)",
-        &format!("{} m", initial_obj_m),
-    ]);
-    summary_table.add_row(vec!["Best Distance (FO)", &format!("{} m", best_obj_m)]);
+    summary_table.add_row(vec!["Initial Distance (FO)", &format!("{initial_obj_m} m")]);
+    summary_table.add_row(vec!["Best Distance (FO)", &format!("{best_obj_m} m")]);
     summary_table.add_row(vec![
         "Total Improvement",
-        &format!("{:.2}% ({} upgrades)", imp_pct, num_improvements),
+        &format!("{imp_pct:.2}% ({num_improvements} upgrades)"),
     ]);
     summary_table.add_row(vec![
         "Average District Radius",
-        &format!("{:.1} m", avg_radius_m),
+        &format!("{avg_radius_m:.1} m"),
     ]);
     summary_table.add_row(vec![
         "Maximum District Radius",
-        &format!("{} m", max_radius_m),
+        &format!("{max_radius_m} m"),
     ]);
     summary_table.add_row(vec![
         "Execution Time",
@@ -106,9 +105,11 @@ pub fn render_summary_table(
         "Parallel Worker Threads",
         &format!("{}", rayon::current_num_threads()),
     ]);
-    println!("\n{}", summary_table);
+    println!("\n{summary_table}");
 }
 
+// Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+#[allow(clippy::cast_precision_loss)]
 pub fn render_runs_list(runs: &[RunSummary]) {
     let mut table = Table::new();
     table
@@ -161,6 +162,8 @@ pub fn render_benchmark_table(rows: &[BenchmarkRow]) {
     println!("\n{summary_table}");
 }
 
+// Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+#[allow(clippy::cast_precision_loss)]
 pub fn render_sweep_table(rows: &[(usize, u32, f64, Meters, u64)]) {
     let mut table = Table::new();
     table

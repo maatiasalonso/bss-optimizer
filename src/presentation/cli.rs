@@ -17,6 +17,7 @@ pub enum MethodArg {
 }
 
 impl MethodArg {
+    #[must_use]
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Kmeans => "Naive K-Means",

@@ -95,6 +95,7 @@ impl PaperGridConfig {
         }
     }
 
+    #[must_use]
     pub fn quick_profile(solver_time_limit_seconds: f64) -> Self {
         Self {
             instance_paths: Vec::new(),
@@ -154,7 +155,7 @@ pub struct PaperGridUseCase<'a> {
     config: PaperGridConfig,
 }
 
-impl<'a> std::fmt::Debug for PaperGridInstanceView<'a> {
+impl std::fmt::Debug for PaperGridInstanceView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PaperGridInstanceView")
             .field("stations_count", &self.stations.len())
@@ -164,7 +165,7 @@ impl<'a> std::fmt::Debug for PaperGridInstanceView<'a> {
     }
 }
 
-impl<'a> std::fmt::Debug for PaperGridUseCase<'a> {
+impl std::fmt::Debug for PaperGridUseCase<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PaperGridUseCase")
             .field("config", &self.config)
@@ -268,7 +269,7 @@ impl<'a> PaperGridUseCase<'a> {
         }
 
         match self.run_optimizer(view, setting) {
-            Ok(output) => self.fill_solved_row(&mut row, view, setting, &output),
+            Ok(output) => Self::fill_solved_row(&mut row, view, setting, &output),
             Err(OptimizeError::NoFeasibleInitialSolution { .. }) => {
                 row.status = PaperGridStatus::NoFeasibleStart;
                 row.no_solution_within_cap = true;
@@ -338,7 +339,6 @@ impl<'a> PaperGridUseCase<'a> {
 
     /// The checker, not the solver, decides feasibility: it is re-run on the returned assignment.
     fn fill_solved_row(
-        &self,
         row: &mut PaperGridRow,
         view: &PaperGridInstanceView<'_>,
         setting: CellSetting,
@@ -373,6 +373,8 @@ fn tier1_counts_per_district(solution: &DistrictingSolution) -> Vec<usize> {
         .collect()
 }
 
+// Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+#[allow(clippy::cast_precision_loss)]
 fn largest_balance_ratio(solution: &DistrictingSolution, stations: &[Station]) -> f64 {
     solution
         .districts

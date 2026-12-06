@@ -20,7 +20,7 @@ pub fn export_districts_geojson<P: AsRef<Path>>(
 
     for d in &solution.districts {
         let color = DISTRICT_COLORS[d.cluster_idx % DISTRICT_COLORS.len()];
-        let hub_st = &stations[d.hub_station.0];
+        let hub_station_data = &stations[d.hub_station.0];
 
         for &st_idx in &d.member_stations {
             let st = &stations[st_idx.0];
@@ -56,7 +56,7 @@ pub fn export_districts_geojson<P: AsRef<Path>>(
                         "type": "LineString",
                         "coordinates": [
                             [st.lon, st.lat],
-                            [hub_st.lon, hub_st.lat]
+                            [hub_station_data.lon, hub_station_data.lat]
                         ]
                     },
                     "properties": {

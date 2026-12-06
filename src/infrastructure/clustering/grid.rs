@@ -22,8 +22,8 @@ impl SpatialClustererPort for ManualGridClusterer {
         let mut partitions: Vec<Vec<StationIndex>> = vec![Vec::new(); num_clusters];
 
         let min_lat = 19.3582;
-        let max_lat = 19.444033;
-        let med_lat = (max_lat + min_lat) / 2.0;
+        let max_lat = 19.444_033;
+        let med_lat = f64::midpoint(max_lat, min_lat);
         let quarter_lat = 19.42;
         let a = min_lat + (med_lat - min_lat) / 3.0;
         let b = a + (med_lat - min_lat) / 3.0;
@@ -78,8 +78,8 @@ impl SpatialClustererPort for ManualGridClusterer {
                 let mut closest_z = 0;
                 let mut min_d = f64::INFINITY;
                 for (z, &(x1, x2, y1, y2)) in boxes.iter().enumerate().take(num_clusters) {
-                    let center_x = (x1 + x2) / 2.0;
-                    let center_y = (y1 + y2) / 2.0;
+                    let center_x = f64::midpoint(x1, x2);
+                    let center_y = f64::midpoint(y1, y2);
                     let d2 = (st.lon - center_x).powi(2) + (st.lat - center_y).powi(2);
                     if d2 < min_d {
                         min_d = d2;
@@ -112,6 +112,12 @@ impl SpatialClustererPort for ManualGridClusterer {
     }
 }
 
+// Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
 fn parameterized_grid(stations: &[Station], num_clusters: usize) -> Vec<Vec<StationIndex>> {
     assert!(num_clusters > 0, "the number of clusters must be positive");
     assert!(

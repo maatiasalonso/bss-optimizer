@@ -34,6 +34,7 @@ impl MachineDescription {
         }
     }
 
+    #[must_use]
     pub fn is_same_platform_as(&self, other: &Self) -> bool {
         self.os == other.os && self.cpu_architecture == other.cpu_architecture
     }
@@ -69,6 +70,7 @@ pub struct PaperGridReport {
 }
 
 impl PaperGridReport {
+    #[must_use]
     pub fn from_results(results: PaperGridResults, wall_clock_cap_seconds: u64) -> Self {
         Self {
             schema: PAPER_GRID_SCHEMA.to_string(),
@@ -217,6 +219,7 @@ fn describe_feasibility(row: &PaperGridRow) -> &'static str {
 }
 
 /// Pure function of the report, so two renders of the same file are byte-identical.
+#[must_use]
 pub fn render_markdown_table(report: &PaperGridReport) -> String {
     let parameters = report.rows.first().unwrap_or(&report.quick_row);
     let cpu = report.machine.cpu_model.as_deref().unwrap_or("unknown CPU");
@@ -302,13 +305,14 @@ pub fn update_readme_file(
     std::fs::write(readme_path, updated).map_err(|error| io_error(readme_path, &error))
 }
 
-/// Production adapter: instance files from disk, assignment models solved by HiGHS.
+/// Production adapter: instance files from disk, assignment models solved by `HiGHS`.
 #[derive(Debug, Clone)]
 pub struct HighsPaperGridEnvironment {
     geodata_path: PathBuf,
 }
 
 impl HighsPaperGridEnvironment {
+    #[must_use]
     pub fn new(geodata_path: PathBuf) -> Self {
         Self { geodata_path }
     }

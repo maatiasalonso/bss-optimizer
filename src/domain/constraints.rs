@@ -56,6 +56,9 @@ impl std::fmt::Display for ConstraintViolation {
 }
 
 /// Independent of the solver: recomputes alpha and beta from the assignment alone.
+#[must_use]
+// Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+#[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
 pub fn find_constraint_violations(input: &ConstraintCheckInput) -> Vec<ConstraintViolation> {
     let mut violations = Vec::new();
     let tiers: &[PriorityTier] = if input.all_priorities {

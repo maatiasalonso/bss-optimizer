@@ -29,6 +29,8 @@ fn tab_row(values: &[u32]) -> String {
 }
 
 /// Writes a synthetic instance file plus a matching geodata file.
+// Reason: fixture builder; readability over allocation count.
+#[allow(clippy::format_push_string, clippy::format_collect)]
 fn write_synthetic_instance(
     directory: &Path,
     station_ids: &[usize],

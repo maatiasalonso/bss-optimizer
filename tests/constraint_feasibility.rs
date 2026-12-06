@@ -131,6 +131,8 @@ fn alpha_violation_reports_district_and_measured_value() {
 }
 
 #[test]
+// Reason: station counts are far below 2^52.
+#[allow(clippy::cast_precision_loss)]
 fn beta_violation_reports_district_and_measured_value() {
     let instance = load_small_instance();
     let solution = everything_to_first_hub(&instance, instance.num_clusters);

@@ -71,7 +71,7 @@ pub struct OptimizeDistrictingUseCase<'a> {
     config: OptimizationConfig,
 }
 
-impl<'a> std::fmt::Debug for OptimizeDistrictingUseCase<'a> {
+impl std::fmt::Debug for OptimizeDistrictingUseCase<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OptimizeDistrictingUseCase")
             .field("stations_count", &self.stations.len())
@@ -210,6 +210,8 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
         candidates
     }
 
+    // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+    #[allow(clippy::cast_possible_truncation)]
     pub fn execute<F>(&self, mut on_progress: F) -> Result<OptimizationOutput, OptimizeError>
     where
         F: FnMut(usize, usize, Meters, bool),
