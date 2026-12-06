@@ -120,10 +120,7 @@ impl ReachabilityMap {
                 covered[station.0] = true;
             }
         }
-        if covered.iter().any(|&is_covered| !is_covered) {
-            return false;
-        }
-        true
+        covered.iter().all(|&is_covered| is_covered)
     }
 }
 
