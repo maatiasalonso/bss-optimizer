@@ -1,10 +1,10 @@
-# System Architecture & Technical Specification
+# System Architecture and Technical Specification
 
-`bss-optimizer` is designed around **Hexagonal Architecture (Ports & Adapters)** and **Domain-Driven Design (DDD)** principles to achieve modularity, strict testability, and microsecond-level algorithmic performance.
+`bss-optimizer` follows **Hexagonal Architecture (Ports and Adapters)** and **Domain-Driven Design (DDD)** to keep the model, the solver and the I/O independent and testable. It solves districting and hub location only; there is no routing and no rebalancing in the code. Terms are defined in [CONTEXT.md](CONTEXT.md).
 
 ---
 
-## 1. High-Level Architectural Blueprint
+## 1. High-Level Blueprint
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -16,8 +16,10 @@
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        APPLICATION LAYER                               │
 │  Use Cases:                                                            │
-│   • `OptimizeDistrictingUseCase` (Parallel RVNS Metaheuristic)         │
-│   • `BenchmarkUseCase` (Cross-algorithm comparative runner)            │
+│   • `OptimizeDistrictingUseCase` (parallel variable-neighbourhood      │
+│     search over hub sets)                                              │
+│   • `BenchmarkUseCase` (cross-algorithm comparative runner)            │
+│   • paper-grid use case (measures the paper's grid)                    │
 │                                                                        │
 │  Port Interfaces:                                                      │
 │   • `AssignmentSolverPort`                                             │
@@ -31,119 +33,119 @@
 │  (Zero External Dependencies)       │  │  (Concrete Technology)        │
 │                                     │  │                               │
 │  • Primitives: `StationIndex`,      │  │  • Solver: `HighsAdapter`     │
-│    `StationId`, `Meters`, `NetFlow`,│  │    (Sparse MIP via HiGHS)      │
+│    `StationId`, `Meters`, `NetFlow`,│  │    (sparse MIP via HiGHS)     │
 │    `PriorityTier`                   │  │  • Clustering: BalancedKMeans │
 │  • Entities: `Station`, `District`  │  │    NaiveKMeans, ManualGrid    │
 │  • Aggregates: `DistrictingSolution`│  │  • Persistence: SqliteRepo    │
 │  • Spatial: `DistanceMatrix`,       │  │    (`districting.db`)         │
-│    `ReachabilityMap`,               │  │  • Export: GeoJSON Exporter,  │
-│    `PriorityBuckets`                │  │    StandardRunReceipt JSON    │
+│    `ReachabilityMap`,               │  │  • Export: GeoJSON, receipt   │
+│    `PriorityBuckets`                │  │    JSON, paper-grid report    │
+│  • Checker: `find_constraint_       │  │  • Loader: instance files     │
+│    violations`                       │  │    (`data_loader.rs`)         │
 └─────────────────────────────────────┘  └───────────────────────────────┘
 ```
 
 ---
 
-## 2. Domain-Driven Design (DDD) Layer
+## 2. Domain Layer
 
-The core domain (`src/domain/`) encapsulates the fundamental invariants of the bike-sharing districting domain without knowing anything about linear programming solvers, SQL databases, or terminal formatters.
+`src/domain/` holds the invariants of the districting problem and knows nothing about solvers, SQL or terminals.
 
-### Strongly-Typed Domain Primitives (`types.rs`)
-To prevent the **Primitive Obsession** code smell:
-* **`StationIndex(usize)`**: Internal 0-based vector index ($0 \le i < 452$). Used for contiguous array indexing and fast distance matrix lookups.
-* **`StationId(usize)`**: Real-world 1-based ECOBICI station ID ($1 \le \text{id} \le 452$). Used for external reporting, receipts, and GeoJSON maps.
-* **`Meters(u32)`**: Physical distance in meters. Distinct type preventing accidental arithmetic with counts or percentages.
-* **`NetFlow(i32)`**: Net bike balance ($\text{trips}_{\text{in}} - \text{trips}_{\text{out}}$). Self-formats with arithmetic signs (`+14`, `-52`).
-* **`PriorityTier`**: Categorical classification based on demand urgency ($1 \to \text{Tier1}, \dots, 4 \to \text{Tier4}$).
+### Domain primitives (`types.rs`)
+* **`StationIndex(usize)`**: internal 0-based index, used for arrays and distance-matrix lookups.
+* **`StationId(usize)`**: real-world 1-based station ID, used in reports, receipts and GeoJSON.
+* **`Meters(u32)`**: distance in metres, distinct from counts and ratios.
+* **`NetFlow(i32)`**: net bike balance of a station, formatted with a sign.
+* **`PriorityTier`**: Tier1 to Tier4, read from the instance file.
 
-### Sparse Spatial Indexing (`spatial.rs`)
-The critical algorithmic breakthrough that allows the optimizer to run in **0.6 seconds** instead of **40 minutes**:
-* **`ReachabilityMap`**: An inverted index mapping each station to only those stations within maximum radius $d_{\max}$ ($~25$ to $40$ neighbors instead of 452).
-* **`PriorityBuckets`**: Pre-indexed arrays partitioning station indices by priority tier. Allows the solver to iterate directly over Tier 1 stations in $O(1)$ without scanning the whole dataset.
+### Sparse spatial indexing (`spatial.rs`)
+* **`ReachabilityMap`**: for each station, the stations it can be assigned to or from. A pair is reachable when its distance is at most dmax **and** the instance's `acc` flag for the pair is 1. The paper derives connectivity from dmax; honouring `acc` as well is an interpretation recorded in [ADR 0002](docs/adr/0002-deviations-from-the-paper.md). The map keeps the model sparse: only reachable pairs become decision variables.
+* **`PriorityBuckets`**: station indices grouped by priority tier, so constraint construction reads one tier directly.
+
+### Constraint checker (`constraints.rs`)
+`find_constraint_violations` recomputes alpha and beta for every district from the assignment alone, without the solver. The optimize use case applies it to its best solution and reports the violations; `paper-grid` applies it to every cell and stores its verdict. The checker, not the solver, decides feasibility.
 
 ---
 
-## 3. Mathematical Formulation (Mixed-Integer Linear Programming)
+## 3. Mathematical Formulation (Assignment Model)
 
-Given a set of $N$ bike stations $S = \{1, \dots, N\}$, a candidate set of $K$ district hubs $H \subset S$, and a distance metric $d_{ij}$:
+Given stations $S$, a set of $K$ hubs $H \subset S$ and distances $d_{ij}$, the model assigns every station to one hub. $x_{ij} = 1$ means station $i$ belongs to hub $j$. Each candidate hub set is evaluated with this model, solved by HiGHS.
 
-### Objective Function
-Minimize the total commuter travel distance connecting all stations to their respective district hubs:
+### Objective
 $$\min \sum_{j \in H} \sum_{i \in S} d_{ij} \cdot x_{ij}$$
 
-Where $x_{ij} \in \{0, 1\}$ is a binary decision variable indicating whether station $i$ is assigned to hub $j$.
+### Constraints
+1. **Assignment**: $\sum_{j \in H} x_{ij} = 1 \quad \forall i \in S$.
 
-### Operational Constraints
-1. **Unambiguous Assignment**:
-   $$\sum_{j \in H} x_{ij} = 1 \quad \forall i \in S$$
-   *Every station must belong to exactly one district.*
+2. **Connectivity**: $x_{ij}$ exists only for pairs with $d_{ij} \le d_{\max}$ and $\text{acc}_{ij} = 1$. Pairs outside the `ReachabilityMap` are never created as variables.
 
-2. **Maximum District Radius ($d_{\max}$)**:
-   $$x_{ij} = 0 \quad \forall (i, j) \text{ such that } d_{ij} > d_{\max}$$
-   *Enforced at compile-time/graph-construction time via `ReachabilityMap`: pairs exceeding $d_{\max}$ are never added as decision variables.*
+3. **Priority (beta)**: for each hub $j$ and each constrained tier $l$ (Tier 1 only, or all four tiers when `allprior` is true):
+   $$\left| \sum_{i \in P_l} x_{ij} - \left\lfloor \frac{|P_l|}{K} \right\rfloor \right| \le \beta$$
 
-3. **Priority Distribution Balance**:
-   $$\left| \sum_{i \in P_l} x_{ij} - \left\lfloor \frac{|P_l|}{K} \right\rfloor \right| \le \text{tol}_p \quad \forall j \in H, \forall l \in \{1, \dots, L\}$$
-   *Critical stations (e.g. high-turnover commuter hubs) are evenly distributed across all $K$ districts so no single van is overwhelmed.*
+4. **Balance (alpha)**: with $r^+_i$ the returns and $r^-_i$ the pickups of station $i$, for each hub $j$:
+   $$\left| \sum_{i} (r^-_i - r^+_i)\, x_{ij} \right| \le \alpha \sum_{i} (r^-_i + r^+_i)\, x_{ij}$$
 
-4. **Rebalancing Net-Flow Balance**:
-   $$\left| \sum_{i \in S} \text{NetFlow}_i \cdot x_{ij} \right| \le \beta \cdot \text{TotalFlow}_j \quad \forall j \in H$$
-   *Ensures that each district's bike deficit is roughly offset by its bike surplus, minimizing the need for inter-district truck transfers.*
+The checker applies the same two limits to a finished assignment.
 
 ---
 
-## 4. Algorithmic Optimization Pipeline
-
-The application optimizes the problem in two coordinated phases:
+## 4. Search Pipeline
 
 ```
-Step 1: Spatial Partitioning (K-Means / Grid)
+Step 1: Spatial partition of the stations into K groups (balanced K-Means, K-Means or grid)
                │
                ▼
-Step 2: Initial Hub Selection (Centroid projection)
+Step 2: Initial hub set: one random station per group; accepted when the hubs cover every
+        station and the assignment model is feasible. After a fixed bound of attempts
+        (2,000 hub sets) the run stops with a typed error naming alpha, beta, K and the attempts.
                │
                ▼
-Step 3: Parallel RVNS Loop (Rayon Concurrency)
-   ├── Neighborhood 1: Random 1-Hub Swap
-   ├── Neighborhood 2: Boundary Station Swap
-   └── Neighborhood 3: High-Imbalance Hub Swap
+Step 3: Iterations, each one a variable-neighbourhood step over step sizes 1, 2, 3
                │
                ▼
-Step 4: Microsecond Sub-Problem Solves (HiGHS)
+Step 4: Check the best solution with the independent checker
                │
                ▼
-Step 5: Persistence & Industry Receipts (SQLite + JSON + GeoJSON)
+Step 5: Persist (SQLite, JSON receipt, GeoJSON)
 ```
 
-### Rayon Work-Stealing Parallelism
-During the RVNS search, candidate neighborhood solutions are evaluated concurrently across all available CPU cores using Rayon. Because the domain structures are lock-free and stack-allocated, scaling is near-linear with zero thread contention.
+### The neighbourhood
+The code has one neighbourhood, parameterised by a step size $k \in \{1, 2, 3\}$ (`neighborhood_structure` in the optimize configuration):
 
-### Literature Baseline Comparison (Cabrera-Guerrero et al., 2022)
-In Section 4 and Table 6 of the original paper, the authors reported:
-* **Hardware Environment**: Intel Core i7-10700 @ 2.9 GHz (8 cores, 16 threads), 16 GB RAM, Ubuntu 20.04.
-* **Solver & Platform**: Gurobi 7.5 called via the JuMP interface in Julia v1.2.
-* **Execution Times**: Exact MIP solver capped at **10,000 seconds** (~2.77 hours); rVNS matheuristic executions generally required up to **2,500 seconds (~41.6 minutes)**, with multi-step neighborhood configurations exceeding **10,000 seconds**.
-* **Modern Rust Re-implementation**: By replacing the $O(N \times K \times L)$ dense loops and inner-loop Gurobi allocations with `ReachabilityMap` and `PriorityBuckets`, the exact same 3-step rVNS neighborhood exploration executes in **0.62 seconds (30 iterations)** and **18.31 seconds (600 iterations)** on standard 8-core CPUs using the open-source HiGHS solver.
-* **Bounded evidence runs**: `run --solver-time-limit <seconds>` optionally applies a per-assignment-MILP HiGHS limit. It defaults to unlimited and preserves the formulation, allowing difficult instance configurations to be characterized without an unbounded candidate solve.
+* A candidate hub set is made by choosing $k$ groups of the initial partition at random and replacing each chosen group's hub with another station of the **same group**. Hub swaps are therefore restricted by the clustering.
+* A candidate is rejected when it was already visited, repeats a hub, or leaves a station with no reachable hub. Generation makes a bounded number of attempts and may return fewer candidates than requested.
+* Up to `neighborhood_size` candidates (CLI `--neighborhood-size`) are produced per step size. Each candidate is evaluated by solving the assignment model; evaluations run in parallel with Rayon. A candidate whose model is infeasible is dropped.
+* Step sizes are tried in order 1, 2, 3. The first step size that finds a candidate better than the best so far ends the iteration; if none improves, the iteration ends without change.
 
-### Related 2024 Clustering Study
+Iterations stop only when the requested count is reached. The paper's additional stop after N/4 iterations without improvement is not implemented ([ADR 0002](docs/adr/0002-deviations-from-the-paper.md)).
 
-Cabrera-Guerrero et al. (2024), *A Clustering Algorithm to Improve Local Search's Performance for a Public Bicycle Sharing System*, Springer, pp. 19–32, DOI [10.1007/978-3-031-77426-3_2](https://doi.org/10.1007/978-3-031-77426-3_2), studies k-means-generated spatial grids as a way to guide and improve local-search performance. The repository keeps this as an extension surface: geographic k-means partitions guide initial hub selection and restricted hub-swap neighborhoods, while the predefined grid remains the 2022-style comparator. Because the full chapter is not openly accessible, this implementation is an independent adaptation rather than an exact reproduction.
+### Parallelism
+Candidates of one step size are evaluated concurrently with Rayon. The solver port must be `Send + Sync`.
 
----
+### Solver limit
+`--solver-time-limit <seconds>` applies a HiGHS limit to each assignment model. It keeps the formulation unchanged. When a model reaches the limit its objective is not proven optimal for that candidate; the stored grid in [README.md](README.md) states where this happens.
 
-## 5. Persistence & Relational Schema (`districting.db`)
-
-All optimization runs are persisted into an embedded SQLite database using a fully normalized relational schema:
-
-* **`runs`**: High-level execution metadata (run ID, timestamp, algorithm, seed, fleet size $K$, best objective, runtime ms).
-* **`iterations`**: Granular progress log recording every single neighborhood exploration step and objective improvement.
-* **`clusters_summary`**: Aggregate metrics per district (hub station ID, station count, net flow, total flow, max radius, priority distribution).
-* **`assignments`**: Complete mapping of every station to its designated center and the exact travel distance.
+### Related 2024 clustering study
+Cabrera-Guerrero et al. (2024), *A Clustering Algorithm to Improve Local Search's Performance for a Public Bicycle Sharing System*, Springer, pp. 19–32, DOI [10.1007/978-3-031-77426-3_2](https://doi.org/10.1007/978-3-031-77426-3_2), studies k-means-generated spatial grids to guide local search. Here, partitions guide the initial hub selection and restrict the hub swaps above; the predefined grid remains the 2022-style comparator. The full chapter is not openly accessible, so this is an independent adaptation, not a reproduction.
 
 ---
 
-## 6. Industry Execution Receipts & GeoJSON Pipeline
+## 5. Measurement
 
-To meet enterprise and academic reproducibility standards:
-* **Standard JSON Receipt (`receipts/receipt_run_XXXX.json`)**: Contains full execution telemetry, hardware thread count, parameter configurations, and district metrics.
-* **Interactive GeoJSON (`districts.geojson`)**: Encodes district convex hulls, station points with metadata (priority tier, capacity, flow), and star-network radial lines ready for direct visualization in [geojson.io](https://geojson.io) or GIS tools.
+`paper-grid` runs every instance at the paper's (alpha, beta) settings and stores one row per cell in `benchmarks/paper-grid.json`. The README table is rendered from that file. The protocol and the refresh rules are in [ADR 0001](docs/adr/0001-benchmark-protocol.md); differences from the paper are in [ADR 0002](docs/adr/0002-deviations-from-the-paper.md). This document makes no runtime claim: runtimes are recorded per machine in the stored file.
+
+---
+
+## 6. Persistence and Relational Schema (`districting.db`)
+
+* **`runs`**: run metadata (run ID, timestamp, algorithm, seed, K, best objective, runtime ms).
+* **`iterations`**: one record per iteration with its objective and whether it improved.
+* **`clusters_summary`**: per-district metrics (hub station ID, station count, net flow, total flow, max radius, priority distribution).
+* **`assignments`**: the station-to-hub mapping and its distance.
+
+---
+
+## 7. Receipts and GeoJSON
+
+* **JSON receipt (`receipts/receipt_run_XXXX.json`)**: run configuration, runtime and improvements.
+* **GeoJSON (`districts.geojson`)**: district convex hulls, station points with metadata (priority tier, capacity, flow) and lines from each hub to its stations, for [geojson.io](https://geojson.io) or GIS tools.

@@ -4,128 +4,178 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Architecture: Hexagonal](https://img.shields.io/badge/Architecture-Hexagonal%20%2F%20DDD-green.svg)](ARCHITECTURE.md)
 [![Solver: HiGHS](https://img.shields.io/badge/Solver-HiGHS%20(Open%20Source)-purple.svg)](https://highs.dev/)
-[![Agents: SOTA](https://img.shields.io/badge/Agents-AI%20Ready-blueviolet.svg)](AGENTS.md)
+[![Agents: AI Ready](https://img.shields.io/badge/Agents-AI%20Ready-blueviolet.svg)](AGENTS.md)
 
-A production-grade, State-of-the-Art (SOTA) Operations Research and Logistics Districting Engine written in **Rust**. It solves the districting, hub-location, and rebalancing problem for large-scale bicycle-sharing systems using real telemetry from **Mexico City's ECOBICI (452 stations)**.
+An operations research tool written in **Rust** that solves the **districting and hub-location** problem for bicycle-sharing systems: it chooses K hub stations and assigns every station to one hub so that the total station-to-hub distance is minimal, subject to a balance constraint (alpha) and a priority constraint (beta). It reads the instances of the paper below, including the 452-station instance from **Mexico City's ECOBICI**.
 
----
-
-## ⚡ Performance Benchmark: Peer-Reviewed Paper vs Modern Rust
-
-In the peer-reviewed paper **Cabrera-Guerrero et al. (2022)** (*Mathematics* 10(22), 4175), all experiments were benchmarked on an **Intel Core i7-10700 CPU @ 2.9 GHz (8 cores), 16 GB RAM, Ubuntu 20.04**, executing the rVNS matheuristic in **Julia v1.2 + JuMP + Gurobi 7.5**. 
-
-The published paper reports that rVNS execution time generally required up to **2,500 seconds (~41.6 minutes)** per experiment, with difficult parameter configurations exceeding the **10,000-second (~2.77 hours)** time-limit threshold.
-
-| Implementation | Environment & Hardware | Solver & Licensing | Concurrency Model | Published / Verified Runtime | Best FO (Distance) |
-|---|---|---|---|---|---|
-| **Exact MIP Model (Paper 2022)** | Intel i7-10700 (8 cores, Ubuntu) | Gurobi 7.5 (Proprietary) | Solver branch-and-cut | **Up to 10,000 s (~2.77 hrs)** | Optimal on small instances |
-| **rVNS Matheuristic (Paper 2022)** | Intel i7-10700 (8 cores, Ubuntu) | Julia v1.2 + Gurobi 7.5 | Julia Threads + Locks | **~2,500 s (~41.6 mins)** | ~280,000 m |
-| **`bss-optimizer` (Ours in Rust)** | Modern 8-core CPU | **HiGHS (100% Open Source)** | **Rayon Work-Stealing** | **0.62 s** (30 iters) / **18.31 s** (600 iters) | **270,069 m** 🏆 |
-
-> **Empirical Speedup**: **~4,000x faster** on standard 30-iteration runs and **~136x faster** on full 600-iteration deep searches, while beating the best reported objective value with zero proprietary solver licenses.
+**Scope.** The tool does districting and hub location. It does not plan routes and it does not rebalance bikes: there is no vehicle routing, no truck scheduling and no bike-movement plan in the code. Terms are defined in [CONTEXT.md](CONTEXT.md).
 
 ---
 
-## 🏗️ Architecture & Governance
+## Measured results and the paper's published numbers
 
-The codebase adheres strictly to **Hexagonal Architecture (Ports & Adapters)**, **Domain-Driven Design (DDD)**, and **Strict Compiler Governance**:
+### What the paper publishes
 
-* **Domain Layer (`src/domain/`)**: Pure domain invariants, strongly-typed domain primitives (`StationIndex`, `StationId`, `Meters`, `PriorityTier`, `NetFlow`), and sparse spatial structures. Zero external dependencies.
-* **Application Layer (`src/application/`)**: Use cases and decoupled ports (`AssignmentSolverPort`, `SpatialClustererPort`, `RunRepositoryPort`).
-* **Infrastructure Layer (`src/infrastructure/`)**: Concrete adapters for the open-source **HiGHS** solver, Balanced K-Means, SQLite persistence (`districting.db`), and GeoJSON/Receipt exporters.
-* **Presentation Layer (`src/presentation/`)**: Typed CLI via `clap` and rich terminal dashboards via `comfy-table`.
-* **Governance**: `unsafe_code = "forbid"`, `dead_code = "deny"`, `unused_variables = "deny"`, and pedantic clippy lints.
+Cabrera-Guerrero et al. (2022), *Mathematics* 10(22), 4175, is the baseline. Its results are plotted in figures (Figures 3 to 6); its tables are parameters and two ANOVAs. It prints no objective value, gap, zone diameter or computing time per experiment. What it does state:
 
-For in-depth details, see:
-* 📐 **[ARCHITECTURE.md](ARCHITECTURE.md)**: Mathematical MILP formulation, sparse reachability indexing, and component diagrams.
-* 🤖 **[AGENTS.md](AGENTS.md)**: Invariants, commands cheatsheet, and guidelines for AI coding agents.
-* 🤝 **[CONTRIBUTING.md](CONTRIBUTING.md)**: Developer setup, contribution workflow, and PR standards.
+| Item | Published value | Source |
+|---|---|---|
+| Instances | 452 stations with 15 zones; 224 stations with 7 zones; 228 stations with 7 zones | Section 4 |
+| dmax | 2500 m | Table 2 |
+| alpha (balance) | 0.2, 0.5 | Table 2 |
+| beta (priority) | 5, 10 | Table 2 |
+| Feasible experiments on that grid | 10 of 12 | Table 2 footer, Section 4.1 |
+| Iterations N | 300, 600 | Table 3 |
+| Step sets K | {1}, {2}, {3}, {1,2,3} | Table 3 |
+| Neighbours per neighbourhood s | 3, 9 | Table 3 |
+| Hardware | Intel Core i7-10700 at 2.9 GHz, 8 cores, 16 GB RAM, Ubuntu (printed as 20.02) | Section 4.1 |
+| Software | rVNS in Julia v1.2; MIP through JuMP and Gurobi 7.5 | Section 4.1 |
+| MIP time limit | 10,000 s | Section 4.1 |
+| Computing time | most runs under 2500 s; 15 instances above 10,000 s are left out of Figure 6 | Section 4.2.2 |
+| Optimality gap at which the MIP stops | 2.0 % | Section 4.1 |
+| Stop after iterations without improvement | N/4 | Section 4.1 |
+| Objective, gap and time per experiment | not extracted (figures only) | Figures 3 to 6 |
+
+### What this repository measures
+
+The table below is produced by `paper-grid` from [benchmarks/paper-grid.json](benchmarks/paper-grid.json). It is rendered by the command, never edited by hand:
+
+```bash
+cargo run --release -- paper-grid --from-file --update-readme
+```
+
+`--from-file` re-renders the stored report without running anything. Running `paper-grid` without it re-measures the whole grid, overwrites the stored file; the runtime column shows how long that takes. See [CONTRIBUTING.md](CONTRIBUTING.md) for when to do that.
+
+<!-- paper-grid:start -->
+Measured 2026-12-06 on macos aarch64 (Apple M1 Pro, 8 cores) with HiGHS via good_lp and bss-optimizer 0.2.0. Seed 42, 20 iterations per cell, neighbourhood size 3, 10 s solver limit per assignment model, 1200 s wall-clock cap for the grid. Hardware differs from the paper's, so no speedup ratio is claimed.
+
+| Instance | Stations | K | alpha | beta | Status | Feasible | Violations | Initial (m) | Best (m) | Runtime (ms) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| data/PT_V1.dat | 224 | 7 | 0.2 | 5 | solved | yes | 0 | 177346 | 161245 | 14104 |
+| data/PT_V1.dat | 224 | 7 | 0.2 | 10 | solved | yes | 0 | 176918 | 160855 | 15716 |
+| data/PT_V1.dat | 224 | 7 | 0.5 | 5 | solved | yes | 0 | 157068 | 138930 | 3824 |
+| data/PT_V1.dat | 224 | 7 | 0.5 | 10 | solved | yes | 0 | 155612 | 134943 | 2910 |
+| data/PT_V2.dat | 228 | 7 | 0.2 | 5 | no feasible start | - | - | - | - | - |
+| data/PT_V2.dat | 228 | 7 | 0.2 | 10 | no feasible start | - | - | - | - | - |
+| data/PT_V2.dat | 228 | 7 | 0.5 | 5 | solved | yes | 0 | 190816 | 166974 | 4633 |
+| data/PT_V2.dat | 228 | 7 | 0.5 | 10 | solved | yes | 0 | 190393 | 166912 | 5216 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 5 | solved | yes | 0 | 371807 | 336306 | 385047 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 10 | solved | yes | 0 | 369700 | 334866 | 433090 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 5 | solved | yes | 0 | 333416 | 291259 | 22700 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 10 | solved | yes | 0 | 330161 | 289460 | 23716 |
+<!-- paper-grid:end -->
+
+How to read it:
+
+- Every row is checked by an independent constraint checker (`find_constraint_violations` in `src/domain/constraints.rs`). The checker, not the solver, decides the Feasible column.
+- 10 of 12 cells are solved and feasible. `data/PT_V2.dat` at alpha 0.2 (beta 5 and beta 10) ends as no feasible start: the initial search tried 2,000 hub sets and found none. This is not a proof of infeasibility. Follow-up: Linear PER-121.
+- N = 20 iterations per cell, the paper used 300 and 600. One seed (42), no statistics over seeds. HiGHS with a 10 s limit per assignment model; the paper used Gurobi 7.5 with a 10,000 s limit.
+- On the 452-station instance at alpha 0.2 the assignment models hit that 10 s limit, so those objectives are not proven optimal per candidate.
+- This is not a controlled comparison with the paper. Hardware, solver, language, iteration count and stopping rule differ, and the paper publishes no per-experiment objective or time to set beside ours. No speedup or quality ratio is claimed. Deviations are listed in [docs/adr/0002-deviations-from-the-paper.md](docs/adr/0002-deviations-from-the-paper.md); the protocol is in [docs/adr/0001-benchmark-protocol.md](docs/adr/0001-benchmark-protocol.md).
 
 ---
 
-## 🚀 Quick Start
+## Architecture and Governance
 
-### Build
+The codebase follows **Hexagonal Architecture (Ports and Adapters)** and **Domain-Driven Design (DDD)**:
+
+* **Domain Layer (`src/domain/`)**: Domain invariants, strongly-typed primitives (`StationIndex`, `StationId`, `Meters`, `PriorityTier`, `NetFlow`), sparse spatial structures and the constraint checker. No external dependencies.
+* **Application Layer (`src/application/`)**: Use cases and ports (`AssignmentSolverPort`, `SpatialClustererPort`, `RunRepositoryPort`).
+* **Infrastructure Layer (`src/infrastructure/`)**: Adapters for the open-source **HiGHS** solver, Balanced K-Means, SQLite persistence (`districting.db`) and the GeoJSON, receipt and benchmark-report exporters.
+* **Presentation Layer (`src/presentation/`)**: Typed CLI via `clap` and terminal tables via `comfy-table`.
+* **Governance**: the lint tables in `Cargo.toml`, reproduced in [AGENTS.md](AGENTS.md).
+
+For details, see:
+* **[ARCHITECTURE.md](ARCHITECTURE.md)**: MILP formulation, sparse reachability indexing, the search neighbourhood and component diagrams.
+* **[CONTEXT.md](CONTEXT.md)**: glossary of alpha, beta, district, hub, priority tier, connectivity and dmax.
+* **[AGENTS.md](AGENTS.md)**: invariants, commands and guidelines for AI coding agents.
+* **[CONTRIBUTING.md](CONTRIBUTING.md)**: developer setup, workflow and how the stored numbers are kept true.
+
+---
+
+## Quick Start
+
 ```bash
 cargo build --release
 ```
-The optimized binary is located at `target/release/bss-optimizer`.
+The binary is `target/release/bss-optimizer`.
 
 ---
 
-## 💻 CLI Usage
+## CLI Usage
 
 ### 1. Run Optimization (`run`)
-Solve the districting problem for Mexico City's 452 stations in under a second:
 ```bash
 ./target/release/bss-optimizer run -k 15 --iterations 30 --method balanced
 ```
 
-**Options:**
-- `-k, --clusters <K>`: Dynamic number of districts/hubs (default: instance default 15).
-- `--method <balanced|kmeans|grid>`: Spatial partitioning strategy (default: `balanced`).
-- `--iterations <N>`: RVNS metaheuristic iterations (default: 30).
-- `--balance <F>`: Rebalancing flow tolerance ratio (default: 1.0).
-- `--priority <N>`: Maximum priority imbalance tolerance per cluster (default: 15).
-- `--seed <N>`: Random seed for reproducibility (default: 42).
-- `--solver-time-limit <SECONDS>`: Optional HiGHS time limit for each assignment MILP; unlimited by default.
-- `--geojson-path <PATH>`: Interactive GeoJSON map export path (default: `districts.geojson`).
+**Options (defaults are those of `run --help`):**
+- `--dat-path <PATH>`: instance file (default: `data/Ins_PT_452_15.dat`).
+- `-k, --clusters <K>`: number of districts and hubs (default: the instance's own K).
+- `--method <balanced|kmeans|grid>`: spatial partitioning strategy (default: `balanced`).
+- `-i, --iterations <N>`: search iterations (default: 30).
+- `--neighborhood-size <S>`: candidate hub sets generated per step size (default: 3).
+- `-b, --balance <ALPHA>`: balance ratio alpha (default: the instance value).
+- `-p, --priority <BETA>`: priority tolerance beta (default: the instance value).
+- `--allprior <true|false>`: apply beta to all four priority tiers or to Tier 1 only (default: the instance value).
+- `-s, --seed <N>`: random seed (default: 42).
+- `--solver-time-limit <SECONDS>`: optional HiGHS time limit per assignment model; unlimited by default.
+- `--geojson-path <PATH>`: GeoJSON export path (default: `districts.geojson`).
 
-For difficult instance configurations, bounded evidence runs can limit each
-assignment model independently:
+A time limit bounds solver work per candidate without changing the constraints, so a result under a limit may not be optimal for that candidate:
 
 ```bash
 ./target/release/bss-optimizer run -k 15 --iterations 1 --solver-time-limit 1
 ```
 
-The limit does not change the mathematical constraints. It bounds solver work
-per candidate, so report feasibility, objective quality, and runtime together.
+A setting with no feasible initial hub set ends with a typed error naming alpha, beta, K and the attempts made, and a non-zero exit code.
 
-### 2. Parametric Fleet Sizing Sweep (`sweep`)
-Evaluate fleet sizing behaviors across multiple district counts ($K$) in seconds to compute the Pareto frontier:
+### 2. Sweep over district counts (`sweep`)
 ```bash
 ./target/release/bss-optimizer sweep -k 8,10,12,14,15,16,18,20 --iterations 20
 ```
 
-### 3. Historical Analytics & Strategic Hub Intelligence (`analyze`)
-Extract the Pareto scaling curve and discover the top strategic hubs chosen across all runs in `districting.db`:
+### 3. Historical analytics (`analyze`)
+Summarise the hubs chosen across runs stored in `districting.db`:
 ```bash
 ./target/release/bss-optimizer analyze
 ```
 
-### 4. View Historical Runs (`list`)
-List historical optimization runs stored in SQLite:
+### 4. List stored runs (`list`)
 ```bash
 ./target/release/bss-optimizer list
 ```
 
-### 5. Run Comparative Benchmark (`benchmark`)
-Compare spatial partitioning algorithms (Balanced K-Means vs Naive K-Means vs Manual Grid) across multi-seed runs:
+### 5. Compare clustering methods (`benchmark`)
+Balanced K-Means, naive K-Means and the manual grid over several seeds:
 ```bash
 ./target/release/bss-optimizer benchmark --runs 3 --iterations 20
 ```
 
-### 6. Run Automated Tests
+### 6. Measure the paper grid (`paper-grid`)
+Re-measures every instance at every (alpha, beta) of the paper, checks each result and stores `benchmarks/paper-grid.json`. Flags: `--out`, `--quick`, `--solver-time-limit`, `--wall-clock-cap-seconds`, `--from-file`, `--update-readme`, `--readme`.
+
+### 7. Tests
 ```bash
 cargo test
 ```
 
 ---
 
-## 📊 Industry Standard Receipts & Map Exports
+## Run artifacts
 
-Every optimization run generates three standard artifacts:
+Every `run` produces:
 
-1. **Terminal Dashboard**: Colored table detailing all districts (Hub Station ID, Station Count, Net Flow, Total Flow, Max Radius, Avg Distance, and Priority Breakdown).
-2. **SQLite Database (`districting.db`)**: Fully relational persistence tracking runs, iterations, cluster metrics, and station-hub assignments.
-3. **Structured JSON Receipt (`receipts/receipt_run_XXXX.json`)**: Contains hardware specs, exact runtime in milliseconds, Pareto improvements, and reproducible configurations.
-4. **GeoJSON Map Export (`districts.geojson`)**: Open directly in [geojson.io](https://geojson.io) or Kepler.gl to visualize the colored districts and star-network rebalancing routes across Mexico City.
+1. **Terminal table** with one row per district.
+2. **SQLite database (`districting.db`)** with runs, iterations, district metrics and station-to-hub assignments.
+3. **JSON receipt (`receipts/receipt_run_XXXX.json`)** with the run configuration, runtime in milliseconds and the improvements found.
+4. **GeoJSON export (`districts.geojson`)**: open in [geojson.io](https://geojson.io) or Kepler.gl to see the districts and the lines from each hub to its stations.
 
 ---
 
-## 📚 Academic Attribution & Citations
+## Academic Attribution and Citations
 
-This software builds upon and modernizes the mathematical model and instances introduced in:
+This software reimplements the model and uses the instances introduced in:
 
 > **Cabrera-Guerrero, G., Álvarez, A., Vásquez, J., Maya Duque, P. A., & Villavicencio, L. (2022).**  
 > *A VNS-Based Matheuristic to Solve the Districting Problem in Bicycle-Sharing Systems.*  
@@ -149,25 +199,23 @@ This software builds upon and modernizes the mathematical model and instances in
 
 ### Related 2024 Work
 
-The related 2024 publication is:
-
 > **Cabrera-Guerrero, G., Maya-Duque, P. A., Fernandez, I., Beltran, M., & Lagos, C. (2024).**
 > *A Clustering Algorithm to Improve Local Search's Performance for a Public Bicycle Sharing System.*
 > In *Optimization, Learning Algorithms and Applications*, pp. 19–32. Springer.
 > https://doi.org/10.1007/978-3-031-77426-3_2
 
-The chapter studies how k-means-generated spatial grids affect a local-search matheuristic. This project treats that work as motivation for its k-means strategies, while the 2022 paper remains the verified methodological baseline. The predefined grid is retained as a 2022-style comparator; `kmeans` is the closest 2024-inspired strategy; and `balanced` is an independent project adapter.
+The chapter studies how k-means-generated spatial grids affect a local-search matheuristic. This project treats it as motivation for its k-means strategies. The predefined grid is retained as a 2022-style comparator, `kmeans` is the closest 2024-inspired strategy and `balanced` is an independent project adapter.
 
-The full 2024 chapter is access-controlled. This repository therefore does not claim exact reproduction of its grid construction, dataset, parameters, numerical results, or runtime. Benchmark values produced here are independent measurements on the ECOBICI instance.
+The full 2024 chapter is access-controlled. This repository therefore does not claim exact reproduction of its grid construction, dataset, parameters, numerical results or runtime.
 
 ---
 
-## 🚲 Data Acknowledgments
+## Data Acknowledgments
 
 The station coordinates and trip telemetry are derived from **ECOBICI Mexico City**, published by the **Secretaría de Movilidad de la Ciudad de México (SEMOVI)** under the **CDMX Datos Abiertos** open data initiative.
 
 ---
 
-## 📄 License
+## License
 
 This project is licensed under the [MIT License](LICENSE) © 2026 Matias Alonso San Martin.
