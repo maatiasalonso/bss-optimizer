@@ -27,23 +27,70 @@ impl DistanceMatrix {
     }
 }
 
+/// Pairwise connectivity flags (the `acc` matrix of an instance file).
+/// A pair with flag 0 is never reachable, even when it is within dmax.
+#[derive(Debug, Clone)]
+pub struct ConnectivityMatrix {
+    num_stations: usize,
+    is_connected_flags: Vec<bool>,
+}
+
+impl ConnectivityMatrix {
+    pub fn new(num_stations: usize, is_connected_flags: Vec<bool>) -> Self {
+        assert_eq!(
+            is_connected_flags.len(),
+            num_stations * num_stations,
+            "Connectivity matrix dimension mismatch"
+        );
+        Self {
+            num_stations,
+            is_connected_flags,
+        }
+    }
+
+    #[inline(always)]
+    pub fn is_connected(&self, i: StationIndex, j: StationIndex) -> bool {
+        self.is_connected_flags[i.0 * self.num_stations + j.0]
+    }
+
+    /// Counts pairs within dmax that the connectivity matrix excludes.
+    pub fn count_pairs_excluded_within_dmax(&self, matrix: &DistanceMatrix, dmax: Meters) -> usize {
+        let mut excluded_count = 0;
+        for i in 0..self.num_stations {
+            for j in 0..self.num_stations {
+                let (from, to) = (StationIndex(i), StationIndex(j));
+                if matrix.dist(from, to) <= dmax && !self.is_connected(from, to) {
+                    excluded_count += 1;
+                }
+            }
+        }
+        excluded_count
+    }
+}
+
 /// Sparse Inverted Reachability Index.
 /// For each station, pre-indexes only the stations within the maximum driving cutoff dmax.
 /// This completely eliminates the need for dense nested loops during MIP model generation.
 #[derive(Debug, Clone)]
 pub struct ReachabilityMap {
-    /// stations_within_dmax[i] = list of j where dist(i, j) <= dmax
+    /// stations_within_dmax[i] = list of j where dist(i, j) <= dmax and acc(i, j) is 1
     neighbors_within_dmax: Vec<Vec<StationIndex>>,
 }
 
 impl ReachabilityMap {
-    pub fn build(matrix: &DistanceMatrix, num_stations: usize, dmax: Meters) -> Self {
+    pub fn build(
+        matrix: &DistanceMatrix,
+        connectivity: &ConnectivityMatrix,
+        num_stations: usize,
+        dmax: Meters,
+    ) -> Self {
         let mut neighbors = Vec::with_capacity(num_stations);
         for i in 0..num_stations {
             let mut reachable = Vec::new();
             for j in 0..num_stations {
-                if matrix.dist(StationIndex(i), StationIndex(j)) <= dmax {
-                    reachable.push(StationIndex(j));
+                let (from, to) = (StationIndex(i), StationIndex(j));
+                if matrix.dist(from, to) <= dmax && connectivity.is_connected(from, to) {
+                    reachable.push(to);
                 }
             }
             neighbors.push(reachable);
@@ -74,7 +121,7 @@ impl ReachabilityMap {
             }
         }
         if covered.iter().any(|&is_covered| !is_covered) {
-                return false;
+            return false;
         }
         true
     }
