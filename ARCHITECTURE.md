@@ -134,6 +134,8 @@ Cabrera-Guerrero et al. (2024), *A Clustering Algorithm to Improve Local Search'
 
 `paper-grid` runs every instance at the paper's (alpha, beta) settings and stores one row per cell in `benchmarks/paper-grid.json`. The README table is rendered from that file. The protocol and the refresh rules are in [ADR 0001](docs/adr/0001-benchmark-protocol.md); differences from the paper are in [ADR 0002](docs/adr/0002-deviations-from-the-paper.md). This document makes no runtime claim: runtimes are recorded per machine in the stored file.
 
+The gates that fail when the documents drift from the code or from the stored file are described in [ADR 0003](docs/adr/0003-docs-drift-gates.md).
+
 ---
 
 ## 6. Persistence and Relational Schema (`districting.db`)
