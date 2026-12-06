@@ -1,12 +1,17 @@
 use bss_optimizer::application::ports::{RunRecord, RunRepositoryPort, SpatialClustererPort};
 use bss_optimizer::application::use_cases::{
     BenchmarkConfig, BenchmarkUseCase, OptimizationConfig, OptimizeDistrictingUseCase, OptimizeError,
+    PaperGridConfig, PaperGridUseCase,
 };
 use bss_optimizer::infrastructure::clustering::{
     BalancedKMeansClusterer, ManualGridClusterer, NaiveKMeansClusterer,
 };
 use bss_optimizer::infrastructure::data_loader::load_instance_from_files;
-use bss_optimizer::infrastructure::export::{export_districts_geojson, StandardRunReceipt};
+use bss_optimizer::infrastructure::export::{
+    ensure_out_path_is_writable, export_districts_geojson, read_paper_grid_report,
+    read_readme_with_markers, render_markdown_table, update_readme_file, write_paper_grid_report,
+    HighsPaperGridEnvironment, PaperGridReport, StandardRunReceipt,
+};
 use bss_optimizer::infrastructure::persistence::SqliteRunRepository;
 use bss_optimizer::infrastructure::HighsAssignmentSolver;
 use bss_optimizer::presentation::cli::{Cli, Commands, MethodArg};
@@ -15,10 +20,18 @@ use bss_optimizer::presentation::views::{
     render_runs_list, render_summary_table, render_sweep_table,
 };
 use clap::Parser;
+use std::time::Duration;
 use indicatif::{ProgressBar, ProgressStyle};
 
 /// Prints the error and exits non-zero, so an infeasible setting never panics.
 fn exit_on_optimize_error<T>(result: Result<T, OptimizeError>) -> T {
+    result.unwrap_or_else(|error| {
+        eprintln!("error: {error}");
+        std::process::exit(1);
+    })
+}
+
+fn exit_on_report_error<T>(result: Result<T, impl std::fmt::Display>) -> T {
     result.unwrap_or_else(|error| {
         eprintln!("error: {error}");
         std::process::exit(1);
@@ -361,6 +374,54 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let benchmark_rows =
                 exit_on_optimize_error(benchmark_use_case.execute(&clusterers, runs, iterations));
             render_benchmark_table(&benchmark_rows);
+        }
+
+        Commands::PaperGrid {
+            out,
+            geo_path,
+            quick,
+            solver_time_limit,
+            wall_clock_cap_seconds,
+            from_file,
+            update_readme,
+            readme,
+        } => {
+            // Refusals come before the run so a bad path never costs a full grid.
+            if !from_file {
+                exit_on_report_error(ensure_out_path_is_writable(&out));
+            }
+            if update_readme {
+                exit_on_report_error(read_readme_with_markers(&readme));
+            }
+
+            let report = if from_file {
+                exit_on_report_error(read_paper_grid_report(&out))
+            } else {
+                let config = if quick {
+                    PaperGridConfig::quick_profile(solver_time_limit)
+                } else {
+                    PaperGridConfig::paper_profile(
+                        solver_time_limit,
+                        Duration::from_secs(wall_clock_cap_seconds),
+                    )
+                };
+                let environment = HighsPaperGridEnvironment::new(geo_path);
+                let results = PaperGridUseCase::new(&environment, &BalancedKMeansClusterer, config)
+                    .execute()
+                    .unwrap_or_else(|error| {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    });
+                let report = PaperGridReport::from_results(results, wall_clock_cap_seconds);
+                exit_on_report_error(write_paper_grid_report(&report, &out));
+                println!("Wrote {} rows to {}", report.rows.len(), out.display());
+                report
+            };
+
+            if update_readme {
+                exit_on_report_error(update_readme_file(&readme, &render_markdown_table(&report)));
+                println!("Updated the paper-grid table in {}", readme.display());
+            }
         }
     }
 

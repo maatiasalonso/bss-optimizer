@@ -131,6 +131,33 @@ pub enum Commands {
         #[arg(short, long, default_value_t = 3)]
         runs: usize,
     },
+
+    /// Measure the paper's (alpha, beta) grid on every instance, check each result and store the report
+    PaperGrid {
+        #[arg(long, default_value = "benchmarks/paper-grid.json")]
+        out: PathBuf,
+
+        #[arg(long, default_value = "data/geodata.txt")]
+        geo_path: PathBuf,
+
+        #[arg(long, help = "Run only the quick cell (for tests)")]
+        quick: bool,
+
+        #[arg(long, default_value_t = 10.0, help = "HiGHS time limit per assignment model, in seconds")]
+        solver_time_limit: f64,
+
+        #[arg(long, default_value_t = 1200, help = "Wall-clock cap for the whole grid, in seconds")]
+        wall_clock_cap_seconds: u64,
+
+        #[arg(long, help = "Skip the runs and read the stored report at --out")]
+        from_file: bool,
+
+        #[arg(long, help = "Replace the text between the paper-grid markers of --readme with the table")]
+        update_readme: bool,
+
+        #[arg(long, default_value = "README.md")]
+        readme: PathBuf,
+    },
 }
 
 #[cfg(test)]
