@@ -65,7 +65,7 @@ These are known and accepted; none is closed by a gate.
 - A reworded comparative with no listed form (for example "forty times quicker") passes gate 4; the matcher is a tripwire for the listed forms.
 - Attribute-level lint overrides in source (`#![allow(...)]`) and caps set outside the workflow (`.cargo/config.toml`, `RUSTFLAGS` in a developer environment) are not read.
 - A second workflow that reports the same check name as the required job cannot be seen from a test. It needs the ruleset: the ruleset pins the check name, not the file.
-- Open, in the CI workflow: none known. The workflow was not edited by this change.
+- Open, in the CI workflow: none known.
 
 ## Where a weakened gate becomes visible
 
