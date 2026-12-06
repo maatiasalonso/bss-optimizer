@@ -6,9 +6,15 @@ use comfy_table::presets::UTF8_FULL;
 use comfy_table::{Cell, Color, Row, Table};
 
 pub fn print_banner() {
-    println!("\x1b[1;36m========================================================================\x1b[0m");
-    println!("\x1b[1;32m   BICYCLE-SHARING SYSTEM DISTRICTING OPTIMIZER (SOTA CLEAN ARCH)       \x1b[0m");
-    println!("\x1b[1;36m========================================================================\x1b[0m");
+    println!(
+        "\x1b[1;36m========================================================================\x1b[0m"
+    );
+    println!(
+        "\x1b[1;32m   BICYCLE-SHARING SYSTEM DISTRICTING OPTIMIZER (SOTA CLEAN ARCH)       \x1b[0m"
+    );
+    println!(
+        "\x1b[1;36m========================================================================\x1b[0m"
+    );
 }
 
 pub fn render_districts_table(solution: &DistrictingSolution) {
@@ -75,19 +81,31 @@ pub fn render_summary_table(
         0.0
     };
 
-    summary_table.add_row(vec!["Initial Distance (FO)", &format!("{} m", initial_obj_m)]);
+    summary_table.add_row(vec![
+        "Initial Distance (FO)",
+        &format!("{} m", initial_obj_m),
+    ]);
     summary_table.add_row(vec!["Best Distance (FO)", &format!("{} m", best_obj_m)]);
     summary_table.add_row(vec![
         "Total Improvement",
         &format!("{:.2}% ({} upgrades)", imp_pct, num_improvements),
     ]);
-    summary_table.add_row(vec!["Average District Radius", &format!("{:.1} m", avg_radius_m)]);
-    summary_table.add_row(vec!["Maximum District Radius", &format!("{} m", max_radius_m)]);
+    summary_table.add_row(vec![
+        "Average District Radius",
+        &format!("{:.1} m", avg_radius_m),
+    ]);
+    summary_table.add_row(vec![
+        "Maximum District Radius",
+        &format!("{} m", max_radius_m),
+    ]);
     summary_table.add_row(vec![
         "Execution Time",
         &format!("{} ms ({:.2} s)", runtime_ms, runtime_ms as f64 / 1000.0),
     ]);
-    summary_table.add_row(vec!["Parallel Worker Threads", &format!("{}", rayon::current_num_threads())]);
+    summary_table.add_row(vec![
+        "Parallel Worker Threads",
+        &format!("{}", rayon::current_num_threads()),
+    ]);
     println!("\n{}", summary_table);
 }
 
@@ -174,7 +192,9 @@ pub fn render_analytics_dashboard(
     top_hubs: &[(usize, usize, f64)],
 ) {
     println!("\n\x1b[1;36m========================================================================\x1b[0m");
-    println!("\x1b[1;32m      SQLITE HISTORICAL ANALYTICS & STRATEGIC HUB INTELLIGENCE         \x1b[0m");
+    println!(
+        "\x1b[1;32m      SQLITE HISTORICAL ANALYTICS & STRATEGIC HUB INTELLIGENCE         \x1b[0m"
+    );
     println!("\x1b[1;36m========================================================================\x1b[0m\n");
 
     // 1. Fleet Scaling Table
@@ -203,7 +223,9 @@ pub fn render_analytics_dashboard(
     println!("{curve_table}");
 
     // 2. Top Strategic Hubs Table
-    println!("\n\x1b[1;33m2. MOST STRATEGIC HUBS (Top Hub Stations in Mexico City across Runs):\x1b[0m");
+    println!(
+        "\n\x1b[1;33m2. MOST STRATEGIC HUBS (Top Hub Stations in Mexico City across Runs):\x1b[0m"
+    );
     let mut hubs_table = Table::new();
     hubs_table
         .load_preset(UTF8_FULL)

@@ -116,7 +116,10 @@ impl SqliteRunRepository {
     }
 
     /// Queries the most frequently selected strategic hub stations across all historical runs
-    pub fn get_top_strategic_hubs(&self, limit: usize) -> Result<Vec<StrategicHubPoint>, Box<dyn std::error::Error>> {
+    pub fn get_top_strategic_hubs(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<StrategicHubPoint>, Box<dyn std::error::Error>> {
         let mut stmt = self.conn.prepare(
             "SELECT center_station_id, COUNT(*) as selection_count, AVG(station_count)
              FROM clusters_summary
@@ -253,4 +256,3 @@ impl RunRepositoryPort for SqliteRunRepository {
         Ok(list)
     }
 }
-

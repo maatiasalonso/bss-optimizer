@@ -3,11 +3,11 @@ use crate::domain::{
     DistanceMatrix, DistrictingSolution, Meters, PriorityBuckets, ReachabilityMap, Station,
     StationIndex,
 };
+use good_lp::WithTimeLimit;
 use good_lp::{
     constraint, default_solver, variable, variables, Expression, ResolutionError, Solution,
     SolverModel, Variable,
 };
-use good_lp::WithTimeLimit;
 
 pub struct HighsAssignmentSolver<'a> {
     stations: &'a [Station],
@@ -64,7 +64,10 @@ impl<'a> AssignmentSolverPort for HighsAssignmentSolver<'a> {
         let k = hubs.len();
 
         // 1. Fast O(N) pre-check: verify every station can reach at least one hub
-        if !self.reachability.is_coverable(self.distances, hubs, self.dmax, n) {
+        if !self
+            .reachability
+            .is_coverable(self.distances, hubs, self.dmax, n)
+        {
             return None;
         }
 

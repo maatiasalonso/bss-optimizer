@@ -64,12 +64,9 @@ fn readme_paper_grid_table_equals_the_rendering_of_the_stored_file() {
     let report = read_paper_grid_report(&repository_file(BENCHMARK_FILE_PATH))
         .unwrap_or_else(|error| panic!("{BENCHMARK_FILE_PATH} does not parse: {error}"));
     let rendered_table = render_markdown_table(&report);
-    let expected_readme = replace_between_markers(
-        &readme_text,
-        &rendered_table,
-        Path::new(README_PATH),
-    )
-    .unwrap_or_else(|error| panic!("{README_PATH} lost its paper-grid markers: {error}"));
+    let expected_readme =
+        replace_between_markers(&readme_text, &rendered_table, Path::new(README_PATH))
+            .unwrap_or_else(|error| panic!("{README_PATH} lost its paper-grid markers: {error}"));
     assert!(
         expected_readme == readme_text,
         "DRIFT: the table between the paper-grid markers in {README_PATH} differs from the rendering of \
@@ -113,7 +110,10 @@ fn extract_agents_lint_lines(agents_text: &str) -> Vec<String> {
             is_inside_block = true;
             block_lines.clear();
         } else if is_inside_block && line.trim() == FENCE_CLOSE {
-            if block_lines.iter().any(|candidate| candidate.trim() == LINTS_FIRST_TABLE_HEADER) {
+            if block_lines
+                .iter()
+                .any(|candidate| candidate.trim() == LINTS_FIRST_TABLE_HEADER)
+            {
                 return normalized_lines(&block_lines.join("\n"));
             }
             is_inside_block = false;
@@ -315,14 +315,20 @@ fn claim_matcher_flags_claims_and_spares_honest_negations() {
         "runs sub-second",
         "takes < 1-second",
     ] {
-        assert!(!find_unmeasured_claims(claim).is_empty(), "matcher missed: {claim}");
+        assert!(
+            !find_unmeasured_claims(claim).is_empty(),
+            "matcher missed: {claim}"
+        );
     }
     for honest in [
         "so no speedup ratio is claimed",
         "Do not add speedup multipliers or superlatives",
         "Minnesota and max faster lanes",
     ] {
-        assert!(find_unmeasured_claims(honest).is_empty(), "matcher fired on: {honest}");
+        assert!(
+            find_unmeasured_claims(honest).is_empty(),
+            "matcher fired on: {honest}"
+        );
     }
 }
 
@@ -338,7 +344,10 @@ fn every_adr_is_linked_from_architecture() {
         .filter(|file_name| file_name.ends_with(".md"))
         .collect();
     adr_file_names.sort();
-    assert!(!adr_file_names.is_empty(), "{ADR_DIRECTORY_PATH} has no ADR files; the gate would pass on nothing.");
+    assert!(
+        !adr_file_names.is_empty(),
+        "{ADR_DIRECTORY_PATH} has no ADR files; the gate would pass on nothing."
+    );
     for adr_file_name in adr_file_names {
         let link_target = format!("({ADR_DIRECTORY_PATH}/{adr_file_name})");
         assert!(
@@ -369,7 +378,12 @@ fn job_block_named(workflow_text: &str, job_name_line: &str) -> Option<Vec<Strin
                 && index > job_start
         })
         .unwrap_or(lines.len());
-    Some(lines[job_start..job_end].iter().map(|line| (*line).to_string()).collect())
+    Some(
+        lines[job_start..job_end]
+            .iter()
+            .map(|line| (*line).to_string())
+            .collect(),
+    )
 }
 
 fn run_commands_of(job_lines: &[String]) -> Vec<String> {

@@ -39,7 +39,6 @@ fn test_data_loading_and_sparse_structures() {
     for &st_idx in p1_stations {
         assert_eq!(instance.stations[st_idx.0].priority, PriorityTier::Tier1);
     }
-
 }
 
 #[test]
@@ -182,7 +181,9 @@ fn test_sqlite_repository_persistence() {
         .assignments
         .iter()
         .enumerate()
-        .all(|(station, &hub)| instance.distances.dist(StationIndex(station), hub) <= instance.dmax));
+        .all(
+            |(station, &hub)| instance.distances.dist(StationIndex(station), hub) <= instance.dmax
+        ));
 
     let run_record = RunRecord {
         instance_name: &instance.name,

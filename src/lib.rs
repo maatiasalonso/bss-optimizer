@@ -4,4 +4,3 @@ pub mod infrastructure;
 pub mod presentation;
 
 pub use domain::*;
-

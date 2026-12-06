@@ -196,7 +196,12 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
             if !visited.contains(&sorted)
                 && sorted.len() == num_clusters
                 && sorted.windows(2).all(|pair| pair[0] != pair[1])
-                && self.reachability.is_coverable(self.distances, &new_hubs, self.dmax, num_stations)
+                && self.reachability.is_coverable(
+                    self.distances,
+                    &new_hubs,
+                    self.dmax,
+                    num_stations,
+                )
             {
                 candidates.push(new_hubs);
             }

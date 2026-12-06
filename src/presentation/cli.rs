@@ -48,7 +48,11 @@ pub enum Commands {
         #[arg(long, value_enum, default_value_t = MethodArg::Balanced)]
         method: MethodArg,
 
-        #[arg(short = 'k', long, help = "Number of districts / hubs (overrides instance default)")]
+        #[arg(
+            short = 'k',
+            long,
+            help = "Number of districts / hubs (overrides instance default)"
+        )]
         clusters: Option<usize>,
 
         #[arg(short, long, default_value_t = 30)]
@@ -57,7 +61,10 @@ pub enum Commands {
         #[arg(long, default_value_t = 3)]
         neighborhood_size: usize,
 
-        #[arg(long, help = "Optional HiGHS time limit per assignment model, in seconds")]
+        #[arg(
+            long,
+            help = "Optional HiGHS time limit per assignment model, in seconds"
+        )]
         solver_time_limit: Option<f64>,
 
         #[arg(short, long)]
@@ -143,16 +150,27 @@ pub enum Commands {
         #[arg(long, help = "Run only the quick cell (for tests)")]
         quick: bool,
 
-        #[arg(long, default_value_t = 10.0, help = "HiGHS time limit per assignment model, in seconds")]
+        #[arg(
+            long,
+            default_value_t = 10.0,
+            help = "HiGHS time limit per assignment model, in seconds"
+        )]
         solver_time_limit: f64,
 
-        #[arg(long, default_value_t = 1200, help = "Wall-clock cap for the whole grid, in seconds")]
+        #[arg(
+            long,
+            default_value_t = 1200,
+            help = "Wall-clock cap for the whole grid, in seconds"
+        )]
         wall_clock_cap_seconds: u64,
 
         #[arg(long, help = "Skip the runs and read the stored report at --out")]
         from_file: bool,
 
-        #[arg(long, help = "Replace the text between the paper-grid markers of --readme with the table")]
+        #[arg(
+            long,
+            help = "Replace the text between the paper-grid markers of --readme with the table"
+        )]
         update_readme: bool,
 
         #[arg(long, default_value = "README.md")]
@@ -167,13 +185,8 @@ mod tests {
 
     #[test]
     fn run_accepts_solver_time_limit() {
-        let cli = Cli::try_parse_from([
-            "bss-optimizer",
-            "run",
-            "--solver-time-limit",
-            "1.5",
-        ])
-        .expect("valid solver time limit");
+        let cli = Cli::try_parse_from(["bss-optimizer", "run", "--solver-time-limit", "1.5"])
+            .expect("valid solver time limit");
 
         match cli.command {
             Commands::Run {

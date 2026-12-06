@@ -1,5 +1,5 @@
 use super::optimize::{
-    OptimizationConfig, OptimizeDistrictingUseCase, OptimizeError, OptimizationOutput,
+    OptimizationConfig, OptimizationOutput, OptimizeDistrictingUseCase, OptimizeError,
 };
 use crate::application::ports::{AssignmentSolverPort, SpatialClustererPort};
 use crate::domain::{
@@ -16,11 +16,8 @@ pub const PAPER_GRID_NEIGHBORHOOD_SIZE: usize = 3;
 pub const PAPER_GRID_NEIGHBORHOOD_STRUCTURE: [usize; 3] = [1, 2, 3];
 pub const PAPER_GRID_SOLVER_TIME_LIMIT_SECONDS: f64 = 10.0;
 pub const PAPER_GRID_WALL_CLOCK_CAP_SECONDS: u64 = 1200;
-pub const PAPER_GRID_INSTANCE_PATHS: [&str; 3] = [
-    "data/PT_V1.dat",
-    "data/PT_V2.dat",
-    "data/Ins_PT_452_15.dat",
-];
+pub const PAPER_GRID_INSTANCE_PATHS: [&str; 3] =
+    ["data/PT_V1.dat", "data/PT_V2.dat", "data/Ins_PT_452_15.dat"];
 pub const PAPER_GRID_BALANCE_VALUES: [f64; 2] = [0.2, 0.5];
 pub const PAPER_GRID_PRIORITY_VALUES: [i32; 2] = [5, 10];
 
@@ -85,7 +82,10 @@ pub struct PaperGridConfig {
 impl PaperGridConfig {
     pub fn paper_profile(solver_time_limit_seconds: f64, wall_clock_cap: Duration) -> Self {
         Self {
-            instance_paths: PAPER_GRID_INSTANCE_PATHS.iter().map(PathBuf::from).collect(),
+            instance_paths: PAPER_GRID_INSTANCE_PATHS
+                .iter()
+                .map(PathBuf::from)
+                .collect(),
             balance_values: PAPER_GRID_BALANCE_VALUES.to_vec(),
             priority_values: PAPER_GRID_PRIORITY_VALUES.to_vec(),
             iterations: PAPER_GRID_ITERATIONS,
@@ -105,7 +105,10 @@ impl PaperGridConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaperGridError {
-    InstanceUnavailable { instance_file: String, reason: String },
+    InstanceUnavailable {
+        instance_file: String,
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for PaperGridError {
@@ -226,10 +229,12 @@ impl<'a> PaperGridUseCase<'a> {
                 ));
             },
         )?;
-        let quick_row = quick_rows.pop().ok_or_else(|| PaperGridError::InstanceUnavailable {
-            instance_file: self.config.quick_instance_path.display().to_string(),
-            reason: "environment never visited the quick instance".to_string(),
-        })?;
+        let quick_row = quick_rows
+            .pop()
+            .ok_or_else(|| PaperGridError::InstanceUnavailable {
+                instance_file: self.config.quick_instance_path.display().to_string(),
+                reason: "environment never visited the quick instance".to_string(),
+            })?;
 
         Ok(PaperGridResults { rows, quick_row })
     }
@@ -277,9 +282,9 @@ impl<'a> PaperGridUseCase<'a> {
         view: &PaperGridInstanceView<'_>,
         setting: CellSetting,
     ) -> Result<OptimizationOutput, OptimizeError> {
-        let partitions = self
-            .clusterer
-            .partition(view.stations, view.num_clusters, PAPER_GRID_SEED);
+        let partitions =
+            self.clusterer
+                .partition(view.stations, view.num_clusters, PAPER_GRID_SEED);
         OptimizeDistrictingUseCase::new(
             view.stations,
             view.distances,
