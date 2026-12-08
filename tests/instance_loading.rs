@@ -46,6 +46,8 @@ fn write_synthetic_instance(
             .collect::<Vec<_>>()
             .join("\t")
     );
+    let flow_values = vec!["1"; station_ids.len()].join("\t");
+    content.push_str(&format!("r_mas:[{flow_values}]\nr_menos:[{flow_values}]\n"));
     content.push_str(&format!(
         "cl:\t{cl}\nbalance:\t0.2\nprioridad:\t5\ndmax:\t{SYNTHETIC_DMAX}\nrestrc_allprior:0\n"
     ));
@@ -225,5 +227,197 @@ fn ragged_matrix_is_rejected() {
         load_instance_from_files(&dat_path, &geo_path),
         Err(DataLoadError::MatrixShape { field, axis: "rows", expected: 2, found, .. })
             if field == "acc" && found < 2
+    ));
+}
+
+const VALID_FLOWS_LINE: &str = "r_mas:[1\t1]\n";
+
+/// Loads the valid two-station fixture after one textual edit, so each test breaks exactly one rule.
+fn load_after_edit(
+    test_name: &str,
+    dist_rows: &[Vec<u32>],
+    edit_content: impl Fn(&str) -> String,
+) -> Result<bss_optimizer::infrastructure::data_loader::ParsedInstance, DataLoadError> {
+    let directory = scratch_directory(test_name);
+    let (_, acc_rows) = two_station_matrices();
+    let (dat_path, geo_path) =
+        write_synthetic_instance(&directory, &[1, 2], "2", dist_rows, &acc_rows);
+    let edited = edit_content(&fs::read_to_string(&dat_path).unwrap());
+    fs::write(&dat_path, edited).unwrap();
+    load_instance_from_files(&dat_path, &geo_path)
+}
+
+fn load_after_text_edit(
+    test_name: &str,
+    from: &str,
+    to: &str,
+) -> Result<bss_optimizer::infrastructure::data_loader::ParsedInstance, DataLoadError> {
+    let dist_rows = two_station_matrices().0;
+    load_after_edit(test_name, &dist_rows, |content| {
+        assert!(content.contains(from), "fixture lacks {from:?}");
+        content.replacen(from, to, 1)
+    })
+}
+
+fn assert_value_out_of_range(
+    result: Result<impl std::fmt::Debug, DataLoadError>,
+    field_prefix: &str,
+) {
+    let error = result.unwrap_err();
+    match &error {
+        DataLoadError::ValueOutOfRange { field, .. } => {
+            assert!(field.starts_with(field_prefix), "{error}");
+            assert!(error.to_string().contains(field_prefix), "{error}");
+        }
+        other => panic!("expected ValueOutOfRange for {field_prefix}, got {other:?}"),
+    }
+}
+
+#[test]
+fn valid_synthetic_instance_loads_and_unknown_trailing_key_is_accepted() {
+    let result = load_after_edit("valid_fixture", &two_station_matrices().0, |content| {
+        format!("{content}criterio:1\nunknown_key:\t9\n")
+    });
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn cluster_count_above_station_count_is_rejected() {
+    let result = load_after_text_edit("cl_above_n", "cl:\t2", "cl:\t3");
+    assert!(matches!(
+        result,
+        Err(DataLoadError::CountOutOfRange { field, value: 3, limit: 2, .. }) if field == "cl"
+    ));
+}
+
+#[test]
+fn missing_flow_vector_is_a_missing_field() {
+    for (field, line) in [("r_mas", "r_mas:[1\t1]\n"), ("r_menos", "r_menos:[1\t1]\n")] {
+        let result = load_after_text_edit("flow_missing", line, "");
+        assert!(
+            matches!(
+                &result,
+                Err(DataLoadError::MissingField { field: named, .. }) if named == field
+            ),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn short_and_long_flow_vectors_are_rejected() {
+    for (field, bad_line) in [
+        ("r_mas", "r_mas:[1]\n"),
+        ("r_mas", "r_mas:[1\t1\t1]\n"),
+        ("r_menos", "r_menos:[1]\n"),
+        ("r_menos", "r_menos:[1\t1\t1]\n"),
+    ] {
+        let original = format!("{field}:[1\t1]\n");
+        let result = load_after_text_edit("flow_length", &original, bad_line);
+        assert!(
+            matches!(
+                &result,
+                Err(DataLoadError::MatrixShape { field: named, expected: 2, .. }) if named == field
+            ),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn negative_flow_is_rejected_with_its_position() {
+    assert_value_out_of_range(
+        load_after_text_edit("neg_r_mas", VALID_FLOWS_LINE, "r_mas:[1\t-3]\n"),
+        "r_mas[1]",
+    );
+    assert_value_out_of_range(
+        load_after_text_edit("neg_r_menos", "r_menos:[1\t1]", "r_menos:[-1\t1]"),
+        "r_menos[0]",
+    );
+}
+
+#[test]
+fn balance_must_be_a_finite_non_negative_number() {
+    for bad_balance in ["NaN", "inf", "-0.5"] {
+        assert_value_out_of_range(
+            load_after_text_edit(
+                "bad_balance",
+                "balance:\t0.2",
+                &format!("balance:\t{bad_balance}"),
+            ),
+            "balance",
+        );
+    }
+}
+
+#[test]
+fn all_priorities_flag_must_be_zero_or_one() {
+    assert_value_out_of_range(
+        load_after_text_edit("bad_allprior", "restrc_allprior:0", "restrc_allprior:7"),
+        "restrc_allprior",
+    );
+}
+
+#[test]
+fn priority_flag_must_be_zero_or_one() {
+    assert_value_out_of_range(
+        load_after_text_edit("bad_prior_flag", "[1\t0\t0\t0]", "[2\t0\t0\t0]"),
+        "prior[0][0]",
+    );
+}
+
+#[test]
+fn duplicate_station_id_is_rejected() {
+    let result = load_after_text_edit("duplicate_id", "ESTACIONES:[1\t2]", "ESTACIONES:[1\t1]");
+    assert!(matches!(
+        result,
+        Err(DataLoadError::DuplicateStationId { station_id: 1, .. })
+    ));
+}
+
+#[test]
+fn distance_diagonal_must_be_zero() {
+    let result = load_after_edit("dist_diagonal", &[vec![5, 10], vec![10, 0]], str::to_string);
+    assert_value_out_of_range(result, "dist[0][0]");
+}
+
+#[test]
+fn distance_matrix_must_be_symmetric() {
+    let result = load_after_edit(
+        "dist_asymmetric",
+        &[vec![0, 10], vec![11, 0]],
+        str::to_string,
+    );
+    assert!(matches!(
+        result,
+        Err(DataLoadError::DistanceNotSymmetric {
+            row: 0,
+            column: 1,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn connectivity_diagonal_must_be_one() {
+    let directory = scratch_directory("acc_diagonal");
+    let (dist_rows, _) = two_station_matrices();
+    let (dat_path, geo_path) = write_synthetic_instance(
+        &directory,
+        &[1, 2],
+        "2",
+        &dist_rows,
+        &[vec![0, 1], vec![1, 1]],
+    );
+    assert_value_out_of_range(load_instance_from_files(&dat_path, &geo_path), "acc[0][0]");
+}
+
+#[test]
+fn distances_too_large_for_the_u32_objective_are_rejected() {
+    let huge = 3_000_000_000;
+    let result = load_after_edit("dist_huge", &[vec![0, huge], vec![huge, 0]], str::to_string);
+    assert!(matches!(
+        result,
+        Err(DataLoadError::DistanceSumTooLarge { num_stations: 2, largest_distance, .. }) if largest_distance == huge
     ));
 }

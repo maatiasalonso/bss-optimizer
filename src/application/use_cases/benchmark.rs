@@ -1,7 +1,34 @@
 use super::optimize::{OptimizationConfig, OptimizeDistrictingUseCase, OptimizeError};
 use crate::application::ports::{AssignmentSolverPort, SpatialClustererPort};
-use crate::domain::{DistanceMatrix, Meters, ReachabilityMap, Station};
+use crate::domain::{ConstraintViolation, DistanceMatrix, Meters, ReachabilityMap, Station};
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BenchmarkError {
+    Optimize(OptimizeError),
+    ConstraintViolations {
+        violations: Vec<ConstraintViolation>,
+    },
+}
+
+impl std::fmt::Display for BenchmarkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Optimize(error) => write!(f, "{error}"),
+            Self::ConstraintViolations { violations } => {
+                write!(f, "Constraint check: {} violation(s)", violations.len())
+            }
+        }
+    }
+}
+
+impl std::error::Error for BenchmarkError {}
+
+impl From<OptimizeError> for BenchmarkError {
+    fn from(error: OptimizeError) -> Self {
+        Self::Optimize(error)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BenchmarkRow {
@@ -67,7 +94,7 @@ impl<'a> BenchmarkUseCase<'a> {
         clusterers: &[&dyn SpatialClustererPort],
         runs_per_clusterer: usize,
         iterations_per_run: usize,
-    ) -> Result<Vec<BenchmarkRow>, OptimizeError> {
+    ) -> Result<Vec<BenchmarkRow>, BenchmarkError> {
         let mut results = Vec::new();
 
         for &clusterer in clusterers {
@@ -100,6 +127,11 @@ impl<'a> BenchmarkUseCase<'a> {
                 );
 
                 let out = use_case.execute(|_, _, _, _| {})?;
+                if !out.constraint_violations.is_empty() {
+                    return Err(BenchmarkError::ConstraintViolations {
+                        violations: out.constraint_violations,
+                    });
+                }
                 best_scores.push(out.solution.total_distance.0);
                 avg_radii.push(out.solution.avg_radius);
                 runtimes.push(out.runtime_ms as f64 / 1000.0);

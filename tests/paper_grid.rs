@@ -100,6 +100,7 @@ fn quick_profile_feasibility_equals_checker_verdict() {
     let violations = find_constraint_violations(&ConstraintCheckInput {
         solution: &output.solution,
         stations: &instance.stations,
+        reachability: &instance.reachability,
         balance_ratio: row.balance_alpha,
         priority_tolerance: row.priority_beta,
         num_clusters: instance.num_clusters,

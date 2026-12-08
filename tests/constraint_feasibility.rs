@@ -3,8 +3,8 @@ use bss_optimizer::application::use_cases::{
     OptimizationConfig, OptimizeDistrictingUseCase, OptimizeError,
 };
 use bss_optimizer::domain::{
-    find_constraint_violations, ConstraintCheckInput, ConstraintKind, DistrictingSolution,
-    PriorityTier, Station, StationIndex,
+    find_constraint_violations, ConstraintCheckInput, ConstraintKind, ConstraintViolation,
+    DistrictingSolution, PriorityTier, StationIndex,
 };
 use bss_optimizer::infrastructure::clustering::BalancedKMeansClusterer;
 use bss_optimizer::infrastructure::data_loader::{load_instance_from_files, ParsedInstance};
@@ -33,14 +33,15 @@ fn build_solution(instance: &ParsedInstance, assignments: &[StationIndex]) -> Di
 
 fn check(
     solution: &DistrictingSolution,
-    stations: &[Station],
+    instance: &ParsedInstance,
     balance_ratio: f64,
     priority_tolerance: i32,
     all_priorities: bool,
 ) -> Vec<bss_optimizer::domain::ConstraintViolation> {
     find_constraint_violations(&ConstraintCheckInput {
         solution,
-        stations,
+        stations: &instance.stations,
+        reachability: &instance.reachability,
         balance_ratio,
         priority_tolerance,
         num_clusters: solution.hubs.len(),
@@ -107,7 +108,7 @@ fn solver_output_at_instance_defaults_has_no_violations() {
 fn alpha_violation_reports_district_and_measured_value() {
     let instance = load_small_instance();
     let solution = everything_to_first_hub(&instance, instance.num_clusters);
-    let violations = check(&solution, &instance.stations, 0.0, i32::MAX, false);
+    let violations = check(&solution, &instance, 0.0, i32::MAX, false);
 
     let hub_zero_district = &solution.districts[0];
     let sum_plus: i32 = hub_zero_district
@@ -136,7 +137,7 @@ fn alpha_violation_reports_district_and_measured_value() {
 fn beta_violation_reports_district_and_measured_value() {
     let instance = load_small_instance();
     let solution = everything_to_first_hub(&instance, instance.num_clusters);
-    let violations = check(&solution, &instance.stations, 1.0, 0, false);
+    let violations = check(&solution, &instance, 1.0, 0, false);
 
     let tier_one_total = instance
         .stations
@@ -169,8 +170,13 @@ fn beta_violation_reports_district_and_measured_value() {
 fn balance_of_one_passes_alpha_for_any_assignment() {
     let instance = load_small_instance();
     let solution = everything_to_first_hub(&instance, instance.num_clusters);
-    let violations = check(&solution, &instance.stations, 1.0, i32::MAX, false);
-    assert!(violations.is_empty(), "violations: {violations:?}");
+    let violations = check(&solution, &instance, 1.0, i32::MAX, false);
+    assert!(
+        violations
+            .iter()
+            .all(|v| v.constraint != ConstraintKind::Balance),
+        "violations: {violations:?}"
+    );
 }
 
 #[derive(Debug)]
@@ -226,6 +232,8 @@ fn impossible_setting_returns_error_naming_alpha_beta_and_k() {
 
 #[test]
 fn impossible_setting_exits_non_zero_without_panic() {
+    let scratch = std::env::temp_dir().join("bss_constraint_feasibility_cli");
+    std::fs::create_dir_all(&scratch).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_bss-optimizer"))
         .args([
             "run",
@@ -234,8 +242,13 @@ fn impossible_setting_exits_non_zero_without_panic() {
             "--geo-path",
             GEODATA_PATH,
             "--db-path",
-            "/tmp/constraint_feasibility_unused.db",
-            "--balance=-1",
+            scratch.join("unused.db").to_str().unwrap(),
+            "--receipt-dir",
+            scratch.join("receipts").to_str().unwrap(),
+            "--geojson-path",
+            scratch.join("districts.geojson").to_str().unwrap(),
+            "--balance",
+            "0",
             "--priority",
             "0",
             "--iterations",
@@ -250,4 +263,139 @@ fn impossible_setting_exits_non_zero_without_panic() {
         stderr.contains("alpha") && stderr.contains("beta") && stderr.contains("K ="),
         "{stderr}"
     );
+}
+
+fn lenient_input<'a>(
+    instance: &'a ParsedInstance,
+    solution: &'a DistrictingSolution,
+) -> ConstraintCheckInput<'a> {
+    ConstraintCheckInput {
+        solution,
+        stations: &instance.stations,
+        reachability: &instance.reachability,
+        balance_ratio: 1.0,
+        priority_tolerance: i32::MAX,
+        num_clusters: solution.hubs.len(),
+        all_priorities: false,
+    }
+}
+
+fn has_kind(violations: &[ConstraintViolation], kind: ConstraintKind) -> bool {
+    violations.iter().any(|v| v.constraint == kind)
+}
+
+#[test]
+fn station_in_two_districts_is_a_violation() {
+    let instance = load_small_instance();
+    let mut solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let doubled = StationIndex(100);
+    solution.districts[1].member_stations.push(doubled);
+    let violations = find_constraint_violations(&lenient_input(&instance, &solution));
+    assert!(has_kind(
+        &violations,
+        ConstraintKind::StationInManyDistricts { station: doubled }
+    ));
+}
+
+#[test]
+fn station_in_no_district_is_a_violation() {
+    let instance = load_small_instance();
+    let mut solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let dropped = StationIndex(100);
+    solution.districts[0]
+        .member_stations
+        .retain(|&member| member != dropped);
+    let violations = find_constraint_violations(&lenient_input(&instance, &solution));
+    assert!(has_kind(
+        &violations,
+        ConstraintKind::StationInNoDistrict { station: dropped }
+    ));
+}
+
+#[test]
+fn empty_district_is_a_violation() {
+    let instance = load_small_instance();
+    let mut solution = everything_to_first_hub(&instance, instance.num_clusters);
+    solution.districts[1].member_stations.clear();
+    let violations = find_constraint_violations(&lenient_input(&instance, &solution));
+    assert!(violations
+        .iter()
+        .any(|v| v.district_index == 1 && v.constraint == ConstraintKind::EmptyDistrict));
+}
+
+#[test]
+fn wrong_zone_count_is_a_violation() {
+    let instance = load_small_instance();
+    let solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let mut input = lenient_input(&instance, &solution);
+    input.num_clusters = instance.num_clusters + 1;
+    let violations = find_constraint_violations(&input);
+    assert!(has_kind(&violations, ConstraintKind::DistrictCountMismatch));
+}
+
+#[test]
+fn zero_clusters_is_a_violation_and_does_not_panic() {
+    let instance = load_small_instance();
+    let solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let mut input = lenient_input(&instance, &solution);
+    input.num_clusters = 0;
+    input.priority_tolerance = 0;
+    let violations = find_constraint_violations(&input);
+    assert!(has_kind(&violations, ConstraintKind::DistrictCountMismatch));
+}
+
+#[test]
+fn member_not_reachable_from_its_hub_is_a_violation() {
+    let instance = load_small_instance();
+    let solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let hub_zero = StationIndex(0);
+    let reachable = instance.reachability.reachable_from(hub_zero);
+    let unreachable = (instance.num_clusters..instance.stations.len())
+        .map(StationIndex)
+        .find(|station| !reachable.contains(station))
+        .expect("PT_V1 has stations beyond dmax of its first station");
+    let violations = find_constraint_violations(&lenient_input(&instance, &solution));
+    assert!(has_kind(
+        &violations,
+        ConstraintKind::MemberUnreachableFromHub {
+            member: unreachable,
+            hub: hub_zero,
+        }
+    ));
+}
+
+#[test]
+fn member_index_outside_the_station_list_is_a_violation_not_a_panic() {
+    let instance = load_small_instance();
+    let mut solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let outside = StationIndex(instance.stations.len() + 5);
+    solution.districts[0].member_stations.push(outside);
+    let violations = find_constraint_violations(&lenient_input(&instance, &solution));
+    assert!(has_kind(
+        &violations,
+        ConstraintKind::StationOutOfRange { station: outside }
+    ));
+}
+
+#[test]
+fn hub_index_outside_the_station_list_is_a_violation_not_a_panic() {
+    let instance = load_small_instance();
+    let mut solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let outside = StationIndex(instance.stations.len() + 5);
+    solution.districts[0].hub_station = outside;
+    let violations = find_constraint_violations(&lenient_input(&instance, &solution));
+    assert!(has_kind(
+        &violations,
+        ConstraintKind::StationOutOfRange { station: outside }
+    ));
+}
+
+#[test]
+fn nan_alpha_counts_as_violated() {
+    let instance = load_small_instance();
+    let solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let violations = check(&solution, &instance, f64::NAN, i32::MAX, false);
+    assert!(violations
+        .iter()
+        .any(|v| v.district_index == 0 && v.constraint == ConstraintKind::Balance));
 }
