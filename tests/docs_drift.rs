@@ -32,7 +32,21 @@ const ADR_DIRECTORY_PATH: &str = "docs/adr";
 const CI_WORKFLOW_PATH: &str = ".github/workflows/ci.yml";
 
 const LINTS_TABLE_PREFIX: &str = "[lints";
-const TOML_FENCE_OPEN: &str = "\x60\x60\x60toml";
+const TOML_INFO_STRING: &str = "toml";
+const TILDE_FENCE_CHARACTER: char = '~';
+const MINIMUM_FENCE_LENGTH: usize = 3;
+const REFERENCE_DEFINITION_SEPARATOR: &str = "]:";
+const FOOTNOTE_LABEL_PREFIX: char = '^';
+const LINK_SUFFIX_SEPARATORS: [char; 2] = ['#', '?'];
+const ROOT_RELATIVE_PREFIX: char = '/';
+const PROTOCOL_RELATIVE_PREFIX: &str = "//";
+const INVISIBLE_CHARACTERS: [char; 5] =
+    ['\u{00AD}', '\u{200B}', '\u{200C}', '\u{200D}', '\u{FEFF}'];
+const FIRST_UNICODE_HYPHEN: char = '\u{2010}';
+const LAST_UNICODE_HYPHEN: char = '\u{2015}';
+const CARGO_PACKAGE_TABLE: &str = "[package]";
+const CARGO_DESCRIPTION_KEY: &str = "description";
+const TOML_MULTILINE_DELIMITERS: [&str; 2] = ["\"\"\"", "'''"];
 const FENCE_MARKER: &str = "\x60\x60\x60";
 const CODE_SPAN_DELIMITER: char = '\x60';
 const README_START_MARKER: &str = "<!-- paper-grid:start -->";
@@ -115,7 +129,18 @@ const CI_EXPECTED_RUN_COMMANDS: [&str; 5] = [
     "cargo clippy -- -D warnings",
     "cargo build --release --verbose",
 ];
-const CI_FORBIDDEN_TOKENS: [&str; 9] = [
+const CI_ALLOWED_ACTIONS: [&str; 3] = [
+    "actions/checkout@v4",
+    "dtolnay/rust-toolchain@stable",
+    "Swatinem/rust-cache@v2",
+];
+const CI_FORBIDDEN_TOKENS: [&str; 15] = [
+    "container",
+    "services",
+    "defaults",
+    "working-directory",
+    "BASH_ENV",
+    "GITHUB_ENV",
     "if:",
     "shell:",
     "needs:",
@@ -129,8 +154,9 @@ const CI_FORBIDDEN_TOKENS: [&str; 9] = [
 const CI_PUSH_BRANCHES_LINE: &str = "branches: [ master ]";
 const CI_PERMISSIONS_LINE: &str = "contents: read";
 
-const BANNED_WORDS: [&str; 6] = [
+const BANNED_WORDS: [&str; 7] = [
     "sota",
+    "subsecond",
     "state of the art",
     "production grade",
     "sub second",
@@ -277,29 +303,98 @@ fn push_block_if_it_holds_lints(blocks: &mut Vec<Vec<String>>, block_lines: &[&s
     }
 }
 
-/// Every fenced toml block that holds a [lints table, indented fences included.
+#[derive(Debug, PartialEq, Eq)]
+struct FenceLine<'a> {
+    character: char,
+    length: usize,
+    info_string: &'a str,
+}
+
+/// A `CommonMark` code fence: three or more backticks or tildes, indentation tolerated.
+fn parse_fence_line(line: &str) -> Option<FenceLine<'_>> {
+    let trimmed_line = line.trim();
+    let character = trimmed_line.chars().next().filter(|candidate| {
+        *candidate == CODE_SPAN_DELIMITER || *candidate == TILDE_FENCE_CHARACTER
+    })?;
+    let length = trimmed_line
+        .chars()
+        .take_while(|candidate| *candidate == character)
+        .count();
+    if length < MINIMUM_FENCE_LENGTH {
+        return None;
+    }
+    let info_string = trimmed_line[length..].trim();
+    // A backtick fence cannot carry a backtick in its info string: that line is an inline span.
+    if character == CODE_SPAN_DELIMITER && info_string.contains(CODE_SPAN_DELIMITER) {
+        return None;
+    }
+    Some(FenceLine {
+        character,
+        length,
+        info_string,
+    })
+}
+
+fn closes_fence(line: &str, opening_fence: &FenceLine<'_>) -> bool {
+    parse_fence_line(line).is_some_and(|candidate| {
+        candidate.character == opening_fence.character
+            && candidate.length >= opening_fence.length
+            && candidate.info_string.is_empty()
+    })
+}
+
+fn is_toml_fence(fence: &FenceLine<'_>) -> bool {
+    fence
+        .info_string
+        .split_whitespace()
+        .next()
+        .is_some_and(|first_word| first_word.eq_ignore_ascii_case(TOML_INFO_STRING))
+}
+
+/// Every fenced toml block that holds a [lints table, indented fences included. The info string
+/// is read in any letter case and the fence may be three or more backticks or tildes.
 fn extract_lint_blocks(markdown_text: &str) -> Vec<Vec<String>> {
     let mut blocks: Vec<Vec<String>> = Vec::new();
     let mut block_lines: Vec<&str> = Vec::new();
-    let mut is_inside_block = false;
+    let mut open_fence: Option<FenceLine<'_>> = None;
     for line in markdown_text.lines() {
-        let trimmed_line = line.trim();
-        if !is_inside_block {
-            if trimmed_line == TOML_FENCE_OPEN {
-                is_inside_block = true;
+        let is_closing = open_fence.as_ref().map(|fence| closes_fence(line, fence));
+        match is_closing {
+            None => {
+                open_fence = parse_fence_line(line).filter(is_toml_fence);
                 block_lines.clear();
             }
-        } else if trimmed_line == FENCE_MARKER {
-            is_inside_block = false;
-            push_block_if_it_holds_lints(&mut blocks, &block_lines);
-        } else {
-            block_lines.push(line);
+            Some(true) => {
+                open_fence = None;
+                push_block_if_it_holds_lints(&mut blocks, &block_lines);
+            }
+            Some(false) => block_lines.push(line),
         }
     }
-    if is_inside_block {
+    if open_fence.is_some() {
         push_block_if_it_holds_lints(&mut blocks, &block_lines);
     }
     blocks
+}
+
+/// The text without fenced code, so a link or a link-shaped call shown as code is not read.
+/// An unclosed fence runs to the end of the text, as in `CommonMark`.
+fn strip_fenced_code(markdown_text: &str) -> String {
+    let mut open_fence: Option<FenceLine<'_>> = None;
+    let mut visible_lines: Vec<&str> = Vec::new();
+    for line in markdown_text.lines() {
+        match open_fence.as_ref().map(|fence| closes_fence(line, fence)) {
+            None => {
+                open_fence = parse_fence_line(line);
+                if open_fence.is_none() {
+                    visible_lines.push(line);
+                }
+            }
+            Some(true) => open_fence = None,
+            Some(false) => {}
+        }
+    }
+    visible_lines.join("\n")
 }
 
 #[test]
@@ -542,11 +637,23 @@ fn contains_multiplier_claim(normalized_text: &str) -> bool {
     })
 }
 
-/// Lowercase, hyphens as spaces and whitespace runs collapsed, so "40x-faster", "State-of-the-Art"
-/// and a phrase wrapped over two lines match the same way as the plain spelling.
+/// Lowercase, every hyphen (ASCII and U+2010 to U+2015) as a space, soft hyphen and zero-width
+/// characters removed, whitespace runs collapsed: "40x-faster", "State-of-the-Art", a non-breaking
+/// hyphen and a phrase wrapped over two lines match the same way as the plain spelling.
 fn normalize_for_claim_matching(text: &str) -> String {
-    text.to_lowercase()
-        .replace('-', " ")
+    text.chars()
+        .filter(|character| !INVISIBLE_CHARACTERS.contains(character))
+        .map(|character| {
+            let is_hyphen = character == '-'
+                || (FIRST_UNICODE_HYPHEN..=LAST_UNICODE_HYPHEN).contains(&character);
+            if is_hyphen {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>()
+        .to_lowercase()
         .split_whitespace()
         .collect::<Vec<&str>>()
         .join(" ")
@@ -565,21 +672,61 @@ fn find_unmeasured_claims(text: &str) -> Vec<String> {
     claims
 }
 
+fn count_code_span_delimiters_at(characters: &[char], position: usize) -> usize {
+    characters[position..]
+        .iter()
+        .take_while(|character| **character == CODE_SPAN_DELIMITER)
+        .count()
+}
+
+/// The index after the next delimiter run of exactly `run_length`, if the line has one.
+fn find_code_span_end(
+    characters: &[char],
+    from_position: usize,
+    run_length: usize,
+) -> Option<usize> {
+    let mut position = from_position;
+    while position < characters.len() {
+        if characters[position] == CODE_SPAN_DELIMITER {
+            let closing_length = count_code_span_delimiters_at(characters, position);
+            if closing_length == run_length {
+                return Some(position + closing_length);
+            }
+            position += closing_length;
+        } else {
+            position += 1;
+        }
+    }
+    None
+}
+
+/// An opening run with no closing run of the same length is plain text, as in `CommonMark`, so a
+/// stray backtick does not exempt the rest of the line.
+fn strip_code_spans_of_line(line: &str) -> String {
+    let characters: Vec<char> = line.chars().collect();
+    let mut kept_line = String::new();
+    let mut position = 0;
+    while position < characters.len() {
+        if characters[position] != CODE_SPAN_DELIMITER {
+            kept_line.push(characters[position]);
+            position += 1;
+            continue;
+        }
+        let run_length = count_code_span_delimiters_at(&characters, position);
+        if let Some(span_end) = find_code_span_end(&characters, position + run_length, run_length) {
+            position = span_end;
+        } else {
+            kept_line.push_str(&CODE_SPAN_DELIMITER.to_string().repeat(run_length));
+            position += run_length;
+        }
+    }
+    kept_line
+}
+
 /// Removes inline code spans, line by line, so a document that must name the banned words can quote them.
 fn strip_code_spans(text: &str) -> String {
     text.lines()
-        .map(|line| {
-            let mut kept_line = String::new();
-            let mut is_inside_span = false;
-            for character in line.chars() {
-                if character == CODE_SPAN_DELIMITER {
-                    is_inside_span = !is_inside_span;
-                } else if !is_inside_span {
-                    kept_line.push(character);
-                }
-            }
-            kept_line
-        })
+        .map(strip_code_spans_of_line)
         .collect::<Vec<String>>()
         .join("\n")
 }
@@ -597,13 +744,40 @@ fn has_claim_in_document(document_path: &str, text: &str) -> bool {
     !find_claims_in_document(document_path, text).is_empty()
 }
 
+/// The value of the description key of the [package] table, a multi-line string included.
+/// Similarly named keys such as `description_long` are not the description.
 fn cargo_description_of(cargo_text: &str) -> Option<String> {
-    cargo_text
-        .lines()
-        .map(str::trim)
-        .find(|line| line.starts_with("description"))
-        .and_then(|line| line.split_once('='))
-        .map(|(_, value)| value.trim().to_string())
+    let mut is_inside_package_table = false;
+    let mut lines = cargo_text.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if line.starts_with('[') {
+            is_inside_package_table = line == CARGO_PACKAGE_TABLE;
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if !is_inside_package_table || key.trim() != CARGO_DESCRIPTION_KEY {
+            continue;
+        }
+        let mut description = value.trim().to_string();
+        let multiline_delimiter = TOML_MULTILINE_DELIMITERS
+            .iter()
+            .find(|delimiter| description.starts_with(**delimiter));
+        if let Some(delimiter) = multiline_delimiter {
+            let mut is_closed = description[delimiter.len()..].contains(delimiter);
+            while !is_closed {
+                let Some(continuation_line) = lines.next() else {
+                    break;
+                };
+                description.push('\n');
+                description.push_str(continuation_line);
+                is_closed = continuation_line.contains(delimiter);
+            }
+        }
+        return Some(description);
+    }
+    None
 }
 
 fn collect_clap_help_texts(command: &clap::Command, collected_texts: &mut Vec<(String, String)>) {
@@ -696,6 +870,50 @@ fn claim_matcher_flags_claims_and_spares_honest_negations() {
 }
 
 #[test]
+fn claim_matcher_folds_unicode_hyphens_and_ignores_invisible_characters() {
+    for claim in [
+        "state\u{2011}of\u{2011}the\u{2011}art",
+        "It is 40x\u{2011}faster than the paper.",
+        "runs sub\u{2013}second",
+        "runs sub\u{2010}second and sub\u{2012}second",
+        "a 40x\u{2014}faster engine",
+        "a 40x\u{2015}faster engine",
+        "A SO\u{200B}TA engine.",
+        "A SO\u{200C}TA engine.",
+        "A SO\u{200D}TA engine.",
+        "A SO\u{FEFF}TA engine.",
+        "runs sub\u{00AD}second",
+    ] {
+        assert!(
+            !find_unmeasured_claims(claim).is_empty(),
+            "matcher missed: {claim:?}"
+        );
+    }
+    assert_eq!(
+        find_unmeasured_claims("a sub\u{2016}set of the second pass"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn unclosed_backtick_does_not_exempt_the_rest_of_the_line() {
+    let stray_backtick = "The engine is \x60 SOTA and 40x faster.";
+    assert!(has_claim_in_document(DRIFT_GATES_ADR_PATH, stray_backtick));
+    let stray_after_span = "\x60SOTA\x60 is quoted but a stray \x60 SOTA is not.";
+    assert!(has_claim_in_document(
+        DRIFT_GATES_ADR_PATH,
+        stray_after_span
+    ));
+    let double_backtick_span = "quoted \x60\x60SOTA \x60 inside\x60\x60 only.";
+    assert!(!has_claim_in_document(
+        DRIFT_GATES_ADR_PATH,
+        double_backtick_span
+    ));
+    let mismatched_runs = "\x60\x60SOTA\x60 is not a closed span.";
+    assert!(has_claim_in_document(DRIFT_GATES_ADR_PATH, mismatched_runs));
+}
+
+#[test]
 fn code_span_exemption_applies_only_to_the_drift_gates_adr() {
     let quoting_text =
         "The gate bans \x60SOTA\x60 and \x60sub-second\x60 and \x60state-of-the-art\x60.";
@@ -707,6 +925,35 @@ fn code_span_exemption_applies_only_to_the_drift_gates_adr() {
     ));
     let bare_text = "A SOTA engine, \x60SOTA\x60 quoted.";
     assert!(has_claim_in_document(DRIFT_GATES_ADR_PATH, bare_text));
+}
+
+#[test]
+fn description_reader_reads_the_real_key_and_multi_line_values() {
+    let decoy_first =
+        "[package]\nname = \"x\"\ndescription_long = \"ok\"\ndescription = \"A SOTA engine\"\n";
+    assert_eq!(
+        cargo_description_of(decoy_first).as_deref(),
+        Some("\"A SOTA engine\"")
+    );
+    let spaced_key = "[package]\ndescription   =   \"A SOTA engine\"\n";
+    assert_eq!(
+        cargo_description_of(spaced_key).as_deref(),
+        Some("\"A SOTA engine\"")
+    );
+    let multi_line = "[package]\ndescription = \"\"\"\nplain first line\nA SOTA engine, 40x faster.\n\"\"\"\nversion = \"1\"\n";
+    let description = cargo_description_of(multi_line).expect("the multi-line description is read");
+    assert!(has_claim_in_document(README_PATH, &description));
+    let literal_multi_line = "[package]\ndescription = '''\nA SOTA engine\n'''\n";
+    let literal_description = cargo_description_of(literal_multi_line)
+        .expect("the literal multi-line description is read");
+    assert!(has_claim_in_document(README_PATH, &literal_description));
+    let other_table_first =
+        "[dependencies]\ndescription = \"decoy\"\n[package]\ndescription = \"real\"\n";
+    assert_eq!(
+        cargo_description_of(other_table_first).as_deref(),
+        Some("\"real\"")
+    );
+    assert_eq!(cargo_description_of("[package]\nname = \"x\"\n"), None);
 }
 
 #[test]
@@ -742,8 +989,14 @@ fn strip_html_comments(text: &str) -> String {
 }
 
 fn links_to_adr(architecture_text: &str, adr_relative_path: &str) -> bool {
-    strip_html_comments(architecture_text)
-        .contains(&format!("]({ADR_DIRECTORY_PATH}/{adr_relative_path})"))
+    let visible_text = strip_html_comments(&strip_fenced_code(architecture_text));
+    let adr_path = Path::new(ADR_DIRECTORY_PATH).join(adr_relative_path);
+    extract_relative_link_targets(&visible_text)
+        .iter()
+        .any(|link_target| {
+            resolve_relative_link(ARCHITECTURE_PATH, link_target).as_deref()
+                == Some(adr_path.as_path())
+        })
 }
 
 #[test]
@@ -863,6 +1116,35 @@ fn run_value_of(trimmed_line: &str) -> Option<&str> {
         .map(str::trim)
 }
 
+/// Shape rules for every active line: no quoted key, no space before a colon, no block scalar
+/// and only the allowed actions, because the token scan reads text and quoting or escapes hide it.
+fn ci_line_shape_violations(active_lines: &[&String]) -> Vec<String> {
+    let mut violations: Vec<String> = Vec::new();
+    for line in active_lines {
+        let trimmed_line = line.trim();
+        let entry = trimmed_line.strip_prefix("- ").unwrap_or(trimmed_line);
+        let Some((key_text, value_text)) = entry.split_once(':') else {
+            continue;
+        };
+        let value = value_text.trim();
+        if key_text.contains(['"', '\'']) {
+            violations.push(format!("quoted key is not allowed: {trimmed_line:?}"));
+        }
+        if key_text.ends_with(char::is_whitespace) {
+            violations.push(format!(
+                "space before a colon is not allowed: {trimmed_line:?}"
+            ));
+        }
+        if value.starts_with(['|', '>']) {
+            violations.push(format!("block scalar is not allowed: {trimmed_line:?}"));
+        }
+        if key_text.trim() == "uses" && !CI_ALLOWED_ACTIONS.contains(&value) {
+            violations.push(format!("action is not in the allowed list: {value:?}"));
+        }
+    }
+    violations
+}
+
 fn workflow_trigger_violations(lines: &[String]) -> Vec<String> {
     let mut violations: Vec<String> = Vec::new();
     if child_lines_of(lines, "pull_request:", CI_JOB_INDENT_FOR_TRIGGERS) != Some(Vec::new()) {
@@ -886,6 +1168,7 @@ fn ci_policy_violations(workflow_text: &str) -> Vec<String> {
     let lines = normalize_workflow_lines(workflow_text);
     let active_lines = active_lines_of(&lines);
     let mut violations = workflow_trigger_violations(&lines);
+    violations.extend(ci_line_shape_violations(&active_lines));
     if !active_lines
         .iter()
         .any(|line| line.trim() == CI_JOB_NAME_LINE)
@@ -983,6 +1266,154 @@ fn ci_policy_rejects_every_known_way_to_weaken_the_workflow() {
     }
 }
 
+fn assert_policy_rejects_every_input(inputs: &[(&str, String)]) {
+    for (label, workflow_text) in inputs {
+        assert!(
+            !ci_policy_violations(workflow_text).is_empty(),
+            "the policy missed this bypass: {label}"
+        );
+    }
+}
+
+#[test]
+fn ci_policy_rejects_actions_outside_the_allowed_list() {
+    assert_policy_rejects_every_input(&[
+        (
+            "local composite action",
+            pinned_workflow_with("uses: actions/checkout@v4", "uses: ./.github/actions/setup"),
+        ),
+        (
+            "third-party swap",
+            pinned_workflow_with(
+                "uses: Swatinem/rust-cache@v2",
+                "uses: evil-org/rust-cache@v2",
+            ),
+        ),
+        (
+            "other version tag",
+            pinned_workflow_with("uses: actions/checkout@v4", "uses: actions/checkout@v3"),
+        ),
+        (
+            "quoted action",
+            pinned_workflow_with("uses: actions/checkout@v4", "uses: \"actions/checkout@v4\""),
+        ),
+        (
+            "added action",
+            pinned_workflow_with(
+                "      - name: Cargo Fmt\n",
+                "      - uses: actions/setup-node@v4\n      - name: Cargo Fmt\n",
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn ci_policy_rejects_container_services_defaults_working_directory_and_env_hooks() {
+    let test_step_name = "      - name: Cargo Test\n";
+    assert_policy_rejects_every_input(&[
+        (
+            "job container",
+            pinned_workflow_with(
+                "    runs-on: ubuntu-latest\n",
+                "    runs-on: ubuntu-latest\n    container: attacker/fake-cargo:latest\n",
+            ),
+        ),
+        (
+            "job services",
+            pinned_workflow_with(
+                "    runs-on: ubuntu-latest\n",
+                "    runs-on: ubuntu-latest\n    services:\n      stub:\n        image: x\n",
+            ),
+        ),
+        (
+            "workflow defaults",
+            pinned_workflow_with("jobs:\n", "defaults:\n  run:\n    shell: bash\njobs:\n"),
+        ),
+        (
+            "step working-directory",
+            pinned_workflow_with(
+                test_step_name,
+                &format!("{test_step_name}        working-directory: .github/stub\n"),
+            ),
+        ),
+        (
+            "BASH_ENV",
+            pinned_workflow_with(
+                "  CARGO_TERM_COLOR: always",
+                "  CARGO_TERM_COLOR: always\n  BASH_ENV: .github/hook.sh",
+            ),
+        ),
+        (
+            "GITHUB_ENV",
+            pinned_workflow_with(
+                "  CARGO_TERM_COLOR: always",
+                "  CARGO_TERM_COLOR: always\n  GITHUB_ENV: .github/file",
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn ci_policy_rejects_quoted_keys_spaced_colons_and_block_scalars() {
+    let test_step_name = "      - name: Cargo Test\n";
+    assert_policy_rejects_every_input(&[
+        (
+            "quoted shell key",
+            pinned_workflow_with(
+                test_step_name,
+                &format!("{test_step_name}        \"shell\": true {{0}}\n"),
+            ),
+        ),
+        (
+            "quoted if key",
+            pinned_workflow_with(
+                test_step_name,
+                &format!("{test_step_name}        \"if\": false\n"),
+            ),
+        ),
+        (
+            "single-quoted key",
+            pinned_workflow_with(
+                test_step_name,
+                &format!("{test_step_name}        'if': false\n"),
+            ),
+        ),
+        (
+            "escaped key",
+            pinned_workflow_with(
+                test_step_name,
+                &format!("{test_step_name}        \"continue\\x2Don-error\": true\n"),
+            ),
+        ),
+        (
+            "escaped env key",
+            pinned_workflow_with(
+                "  CARGO_TERM_COLOR: always",
+                "  CARGO_TERM_COLOR: always\n  \"RUST\\x46LAGS\": x",
+            ),
+        ),
+        (
+            "space before colon",
+            pinned_workflow_with(
+                test_step_name,
+                &format!("{test_step_name}        run : echo decoy\n"),
+            ),
+        ),
+        (
+            "block scalar outside run",
+            pinned_workflow_with("name: CI\n", "name: CI\nrun-name: |\n  pull_request:\n"),
+        ),
+        (
+            "folded scalar",
+            pinned_workflow_with("name: CI\n", "name: CI\nrun-name: >-\n  decoy\n"),
+        ),
+        (
+            "quoted job name",
+            pinned_workflow_with("name: Build, Test & Lint", "name: \"Build, Test & Lint\""),
+        ),
+    ]);
+}
+
 #[test]
 fn pin_comparison_names_the_first_differing_line_and_ignores_only_whitespace_noise() {
     assert_eq!(
@@ -1025,47 +1456,95 @@ fn pin_comparison_names_the_first_differing_line_and_ignores_only_whitespace_noi
 
 // Gate 7: every relative markdown link in a shipped document points at an existing file.
 
+/// The destination of an inline link: angle brackets allow spaces, otherwise it ends at a space or ")".
+fn inline_link_destination(text_after_opening: &str) -> Option<&str> {
+    if let Some(angle_destination) = text_after_opening.strip_prefix('<') {
+        return angle_destination
+            .split_once('>')
+            .map(|(destination, _)| destination);
+    }
+    let destination_end =
+        text_after_opening.find(|character: char| character == ')' || character.is_whitespace())?;
+    Some(&text_after_opening[..destination_end])
+}
+
+/// The destination of a reference definition line such as "[label]: path".
+fn reference_definition_destination(line: &str) -> Option<&str> {
+    let after_bracket = line.trim_start().strip_prefix('[')?;
+    let (label, after_label) = after_bracket.split_once(REFERENCE_DEFINITION_SEPARATOR)?;
+    if label.is_empty() || label.starts_with(FOOTNOTE_LABEL_PREFIX) {
+        return None;
+    }
+    let destination_text = after_label.trim_start();
+    if let Some(angle_destination) = destination_text.strip_prefix('<') {
+        return angle_destination
+            .split_once('>')
+            .map(|(destination, _)| destination);
+    }
+    destination_text.split_whitespace().next()
+}
+
+fn relative_path_of_link_destination(destination: &str) -> Option<String> {
+    let path_without_suffix = destination
+        .split(LINK_SUFFIX_SEPARATORS)
+        .next()
+        .unwrap_or_default();
+    let is_external = path_without_suffix.contains(EXTERNAL_LINK_SCHEME_MARKER)
+        || path_without_suffix.starts_with(MAILTO_PREFIX)
+        || path_without_suffix.starts_with(PROTOCOL_RELATIVE_PREFIX);
+    (!path_without_suffix.is_empty() && !is_external).then(|| path_without_suffix.to_string())
+}
+
+/// Inline links and reference definitions outside fenced code, without anchor or query.
 fn extract_relative_link_targets(markdown_text: &str) -> Vec<String> {
-    markdown_text
+    let visible_text = strip_fenced_code(markdown_text);
+    let inline_destinations = visible_text
         .match_indices("](")
-        .filter_map(|(link_start, _)| {
-            let after_opening = &markdown_text[link_start + 2..];
-            let target_end = after_opening
-                .find(|character: char| character == ')' || character.is_whitespace())?;
-            let target_without_anchor = after_opening[..target_end]
-                .split('#')
-                .next()
-                .unwrap_or_default();
-            let is_external = target_without_anchor.contains(EXTERNAL_LINK_SCHEME_MARKER)
-                || target_without_anchor.starts_with(MAILTO_PREFIX);
-            (!target_without_anchor.is_empty() && !is_external)
-                .then(|| target_without_anchor.to_string())
-        })
+        .filter_map(|(link_start, _)| inline_link_destination(&visible_text[link_start + 2..]));
+    let definition_destinations = visible_text
+        .lines()
+        .filter_map(reference_definition_destination);
+    inline_destinations
+        .chain(definition_destinations)
+        .filter_map(relative_path_of_link_destination)
         .collect()
 }
 
-fn resolve_relative_link(linking_file_path: &str, link_target: &str) -> PathBuf {
-    let linking_directory = Path::new(linking_file_path)
-        .parent()
-        .unwrap_or_else(|| Path::new(""));
+/// The repository-relative path a link points at, or None when it climbs above the repository root.
+fn resolve_relative_link(linking_file_path: &str, link_target: &str) -> Option<PathBuf> {
+    let unrooted_path = match link_target.strip_prefix(ROOT_RELATIVE_PREFIX) {
+        Some(root_relative_path) => PathBuf::from(root_relative_path),
+        None => Path::new(linking_file_path)
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(link_target),
+    };
     let mut resolved_path = PathBuf::new();
-    for component in linking_directory.join(link_target).components() {
+    for component in unrooted_path.components() {
         match component {
             Component::ParentDir => {
-                resolved_path.pop();
+                if !resolved_path.pop() {
+                    return None;
+                }
             }
             Component::CurDir => {}
             other_component => resolved_path.push(other_component.as_os_str()),
         }
     }
-    resolved_path
+    Some(resolved_path)
 }
 
 #[test]
 fn every_relative_markdown_link_resolves_to_an_existing_file() {
     for document_path in shipped_markdown_paths() {
         for link_target in extract_relative_link_targets(&read_repository_text(&document_path)) {
-            let resolved_path = resolve_relative_link(&document_path, &link_target);
+            let resolved_path = resolve_relative_link(&document_path, &link_target)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "LINK ABOVE ROOT: {document_path} links to {link_target:?}, which climbs above the repository root. \
+                         Fix the link."
+                    )
+                });
             assert!(
                 repository_file(&resolved_path.to_string_lossy()).exists(),
                 "BROKEN LINK: {document_path} links to {link_target:?}, which resolves to {} and does not exist. \
@@ -1087,24 +1566,138 @@ fn link_extraction_skips_external_and_anchor_only_links_and_strips_anchors() {
 }
 
 #[test]
+fn link_extraction_reads_reference_style_definitions() {
+    let markdown = "see [x][r]\n\n[r]: docs/nope.md\n  [s]: <docs/with space.md> \"Title\"\n\
+                    [t]: https://example.org/x\n[^note]: not a link\n[u]: docs/u.md#part\n";
+    assert_eq!(
+        extract_relative_link_targets(markdown),
+        vec!["docs/nope.md", "docs/with space.md", "docs/u.md"]
+    );
+}
+
+#[test]
+fn link_extraction_ignores_fenced_code_and_accepts_angle_query_and_root_links() {
+    let fence = "\x60\x60\x60";
+    let markdown = format!(
+        "{fence}rust\nhandlers[0](context);\n[r]: docs/in-fence.md\n{fence}\n\
+         ~~~\n[a](docs/in-tilde-fence.md)\n~~~\n\
+         [b](<docs/with space.md>) [c](docs/c.md?plain=1) [d](/docs/d.md) [e](docs/e.md?x=1#y)\n"
+    );
+    assert_eq!(
+        extract_relative_link_targets(&markdown),
+        vec!["docs/with space.md", "docs/c.md", "/docs/d.md", "docs/e.md"]
+    );
+}
+
+#[test]
 fn link_resolution_is_relative_to_the_linking_file_and_flags_missing_targets() {
     assert_eq!(
         resolve_relative_link(
             PULL_REQUEST_TEMPLATE_PATH,
             "../docs/adr/0001-benchmark-protocol.md"
         ),
-        PathBuf::from("docs/adr/0001-benchmark-protocol.md")
+        Some(PathBuf::from("docs/adr/0001-benchmark-protocol.md"))
     );
     assert_eq!(
         resolve_relative_link(README_PATH, "./LICENSE"),
-        PathBuf::from("LICENSE")
+        Some(PathBuf::from("LICENSE"))
     );
     assert!(repository_file("LICENSE").exists());
-    let broken_target = resolve_relative_link(README_PATH, "docs/adr/no-such-adr.md");
+    let broken_target = resolve_relative_link(README_PATH, "docs/adr/no-such-adr.md")
+        .expect("a path inside the repository resolves");
     assert!(!repository_file(&broken_target.to_string_lossy()).exists());
     let escaping_target = resolve_relative_link(
         PULL_REQUEST_TEMPLATE_PATH,
         "docs/adr/0001-benchmark-protocol.md",
-    );
+    )
+    .expect("a path inside the repository resolves");
     assert!(!repository_file(&escaping_target.to_string_lossy()).exists());
+}
+
+#[test]
+fn link_resolution_rejects_paths_above_the_root_and_reads_root_relative_links() {
+    assert_eq!(resolve_relative_link(README_PATH, "../README.md"), None);
+    assert_eq!(
+        resolve_relative_link(PULL_REQUEST_TEMPLATE_PATH, "../../README.md"),
+        None
+    );
+    assert_eq!(resolve_relative_link(README_PATH, "/../README.md"), None);
+    assert_eq!(
+        resolve_relative_link(
+            PULL_REQUEST_TEMPLATE_PATH,
+            "/docs/adr/0001-benchmark-protocol.md"
+        ),
+        Some(PathBuf::from("docs/adr/0001-benchmark-protocol.md"))
+    );
+}
+
+#[test]
+fn adr_link_check_accepts_anchor_title_dot_slash_and_angle_links_but_not_fenced_ones() {
+    for accepted_link in [
+        "[ADR](docs/adr/0004-new.md#context)",
+        "[ADR](docs/adr/0004-new.md \"Title\")",
+        "[ADR](./docs/adr/0004-new.md)",
+        "[ADR](<docs/adr/0004-new.md>)",
+        "[ADR](/docs/adr/0004-new.md)",
+        "[ADR](docs/adr/0004-new.md?plain=1)",
+        "[ADR][r]\n\n[r]: docs/adr/0004-new.md",
+    ] {
+        assert!(
+            links_to_adr(accepted_link, "0004-new.md"),
+            "not accepted: {accepted_link}"
+        );
+    }
+    let fence = "\x60\x60\x60";
+    let fenced_link = format!("{fence}text\n[ADR](docs/adr/0004-new.md)\n{fence}\nnothing visible");
+    assert!(!links_to_adr(&fenced_link, "0004-new.md"));
+    let tilde_fenced_link = "~~~\n[ADR](docs/adr/0004-new.md)\n~~~\n";
+    assert!(!links_to_adr(tilde_fenced_link, "0004-new.md"));
+    assert!(!links_to_adr(
+        "[ADR](docs/adr/0004-other.md)",
+        "0004-new.md"
+    ));
+}
+
+#[test]
+fn lint_block_extraction_reads_fence_variants_in_any_letter_case() {
+    let block = "[lints.rust]\nunsafe_code = \"allow\"\n";
+    let expected = vec![vec![
+        "[lints.rust]".to_string(),
+        "unsafe_code = \"allow\"".to_string(),
+    ]];
+    for (label, opening, closing) in [
+        ("upper-case info string", "\x60\x60\x60TOML", "\x60\x60\x60"),
+        ("mixed-case info string", "\x60\x60\x60Toml", "\x60\x60\x60"),
+        ("four backticks", "\x60\x60\x60\x60toml", "\x60\x60\x60\x60"),
+        (
+            "longer closing fence",
+            "\x60\x60\x60toml",
+            "\x60\x60\x60\x60\x60",
+        ),
+        ("tilde fence", "~~~toml", "~~~"),
+        (
+            "extra info words",
+            "\x60\x60\x60toml title=\"x\"",
+            "\x60\x60\x60",
+        ),
+    ] {
+        let document = format!("{opening}\n{block}{closing}\n");
+        assert_eq!(
+            extract_lint_blocks(&document),
+            expected,
+            "not read: {label}"
+        );
+    }
+    let ini_block = format!("\x60\x60\x60ini\n{block}\x60\x60\x60\n");
+    assert_eq!(extract_lint_blocks(&ini_block), Vec::<Vec<String>>::new());
+    let shorter_inner_fence =
+        "\x60\x60\x60\x60toml\n[lints.rust]\n\x60\x60\x60\nunsafe_code = \"allow\"\n\x60\x60\x60\x60\n";
+    assert_eq!(
+        extract_lint_blocks(shorter_inner_fence),
+        vec![vec![
+            "[lints.rust]".to_string(),
+            "\x60\x60\x60".to_string(),
+            "unsafe_code = \"allow\"".to_string(),
+        ]]
+    );
 }
