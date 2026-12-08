@@ -63,7 +63,7 @@
 * **`PriorityBuckets`**: station indices grouped by priority tier, so constraint construction reads one tier directly.
 
 ### Constraint checker (`constraints.rs`)
-`find_constraint_violations` recomputes alpha and beta for every district from the assignment alone, without the solver. The optimize use case applies it to its best solution and reports the violations; `paper-grid` applies it to every cell and stores its verdict. The checker, not the solver, decides feasibility.
+`find_constraint_violations` recomputes the following from the districts alone, without the solver: every station is in exactly one zone, there are K non-empty zones, each hub is in its own zone, each member is reachable from its hub, and alpha and beta hold in every zone. Beta is checked on priority tier 1 only unless `allprior` is true; the three instance files set `restrc_allprior` to 0. The optimize use case applies it to its best solution and reports the violations; `paper-grid` applies it to every cell and stores its verdict. The checker, not the solver, decides feasibility.
 
 ---
 
@@ -85,7 +85,7 @@ $$\min \sum_{j \in H} \sum_{i \in S} d_{ij} \cdot x_{ij}$$
 4. **Balance (alpha)**: with $r^+_i$ the returns and $r^-_i$ the pickups of station $i$, for each hub $j$:
    $$\left| \sum_{i} (r^-_i - r^+_i)\, x_{ij} \right| \le \alpha \sum_{i} (r^-_i + r^+_i)\, x_{ij}$$
 
-The checker applies the same two limits to a finished assignment.
+The model also forces each hub into its own zone ($x_{jj} = 1$). The checker applies the same limits to a finished assignment.
 
 ---
 

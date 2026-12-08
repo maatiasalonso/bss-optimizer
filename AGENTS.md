@@ -127,7 +127,7 @@ cargo run --release -- paper-grid --from-file --update-readme
 ### Adding a New Spatial Clustering Strategy
 1. Implement the `SpatialClustererPort` trait in `src/infrastructure/clustering/`:
    ```rust
-   pub trait SpatialClustererPort: Send + Sync + std::fmt::Debug {
+   pub trait SpatialClustererPort: Send + Sync {
        fn algorithm_name(&self) -> &'static str;
        fn partition(&self, stations: &[Station], k: usize, seed: u64) -> Vec<Vec<StationIndex>>;
    }
@@ -138,7 +138,7 @@ cargo run --release -- paper-grid --from-file --update-readme
 ### Adding a New Assignment Solver
 1. Implement the `AssignmentSolverPort` trait in `src/infrastructure/solver/`:
    ```rust
-   pub trait AssignmentSolverPort: Send + Sync + std::fmt::Debug {
+   pub trait AssignmentSolverPort: Send + Sync {
        fn solve(
            &self,
            hubs: &[StationIndex],
@@ -146,8 +146,14 @@ cargo run --release -- paper-grid --from-file --update-readme
            priority_tolerance: i32,
            all_priorities: bool,
        ) -> Option<DistrictingSolution>;
+
+       /// Solves so far that stopped at a time limit and returned their incumbent; a solver without a time limit has none.
+       fn time_limited_solve_count(&self) -> usize {
+           0
+       }
    }
    ```
+   `time_limited_solve_count` has a default body, so a solver without a time limit need not implement it. The constraint checker `find_constraint_violations` (`src/domain/constraints.rs`) is independent of the solver: it decides feasibility from the districts alone.
 2. Solvers MUST be thread-safe (`Send + Sync`) to allow parallel evaluations in Rayon.
 
 ---

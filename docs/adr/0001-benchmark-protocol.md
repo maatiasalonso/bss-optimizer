@@ -15,7 +15,9 @@ This ADR fixes what is measured, how, and what may be claimed from it.
 
 `bss-optimizer paper-grid` measures every instance at every paper setting, checks each result with the independent
 constraint checker (`find_constraint_violations` in `src/domain/constraints.rs`) and stores one row per cell in
-`benchmarks/paper-grid.json`. The checker decides feasibility, not the solver.
+`benchmarks/paper-grid.json`. The checker decides feasibility, not the solver. It verifies that each station is in exactly one zone, that there are K non-empty
+zones, that each hub is in its own zone, that each member is reachable from its hub, and the alpha and beta limits. Beta is
+checked on priority tier 1 only under `restrc_allprior` 0, which all three instance files set (ADR 0002).
 
 ### Like-for-like with the paper
 
@@ -51,7 +53,8 @@ Different, and stated in the report:
 
 A cell is never left out. Each row records instance, stations, K, dmax, alpha, beta, seed, iterations, neighbourhood
 size, solver limit, status, feasibility from the checker, violation count, largest balance ratio, smallest and largest
-Tier-1 count per district, initial and best objective in metres, improvements and runtime in ms.
+Tier-1 count per district, initial and best objective in metres, improvements, runtime in ms and the count of assignment solves stopped at the solver limit
+(time-limited solves). Runtime is the optimisation time of the cell and leaves out loading, clustering and export.
 Status is `solved`, `no_feasible_start` (the initial search hit its bound of 2,000 hub sets and returned its typed error)
 or `not_run_wall_clock_cap`. For the last two `no_solution_within_cap` is true and the numeric fields are null.
 The machine is recorded once per file (the whole file is one run): OS, CPU architecture, CPU model, core count, solver,
@@ -77,6 +80,13 @@ version differs from `Cargo.toml`. The full grid is never re-run inside a test.
 Paths are operator input. `--out` is refused when the file exists and has no `"schema": "paper-grid/v1"` field.
 The README is refused unless it contains `<!-- paper-grid:start -->` followed by `<!-- paper-grid:end -->`; only the text
 between them is replaced. No directory is created. Both refusals happen before any run starts.
+
+### Re-measure of 2026-12-08
+
+The grid was measured again on 2026-12-08, after the rule that forces each hub into its own zone (ADR 0002). Objectives of
+some rows changed against the earlier file. The 452-station rows at alpha 0.2 have 98 and 119 time-limited solves, so they
+depend on machine speed and load. The machine was under heavy unrelated load during this measurement (load averages of 42, 54 and 69 over the last 1, 5 and 15 minutes when the run ended, on 8 cores): the runtime column of this measurement is an upper bound, not a clean timing. Objectives and
+feasibility do not depend on load, except in the rows with time-limited solves.
 
 ## Refresh
 

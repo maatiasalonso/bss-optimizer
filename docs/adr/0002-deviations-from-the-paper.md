@@ -41,15 +41,29 @@ instance, 326 of them within 2,500 m, so ignoring it would assign stations to hu
 both honours the file. What `acc` encodes is not established: Linear PER-111 is the spike to confirm it. Until then this is an
 interpretation, and results depend on it.
 
+### Beta target is rounded down
+The code takes the target for beta as floor(total / K) of a tier, where the paper's constraint uses total / K. With whole station counts the two differ only at the lower bound of the limit. In every stored row that lower bound is below zero, so the change alters no stored result.
+
+### A hub is forced into its own zone
+The assignment model and the checker require each hub to be a member of its own zone. The paper's printed model does not require it. Reason: a hub that sits in another zone has no district of its own to represent. Results were measured again after this rule (ADR 0001).
+
+### Beta covers tier 1 only
+All three instance files set `restrc_allprior` to 0, so beta is applied to priority tier 1 only and the stored results are not checked against beta on tiers 2 to 4. The paper states beta for every tier. The code can apply it to all four tiers (`--allprior true`); no stored row does.
+
 ### Solver and limits
 HiGHS with a 10 s limit per assignment model replaces Gurobi 7.5 with a 10,000 s limit; iterations are 20 where the paper used
 300 and 600; one seed (42). Hardware differs. These make the stored grid not comparable with the paper's runtimes, and no
-speedup or quality ratio is claimed. Where a model hits the limit its objective is not proven optimal for that candidate.
+speedup or quality ratio is claimed. Where a model hits the limit its objective is not proven optimal for that candidate. The stored file counts these solves per row: 98 and 119 on the 452-station instance at alpha 0.2, none elsewhere. Those two rows depend on machine speed and load and may not reproduce.
 
 ### No feasible start
 The initial search tries 2,000 hub sets and returns a typed error naming alpha, beta, K and the attempts. In the stored grid
 this ends `data/PT_V2.dat` at alpha 0.2 with beta 5 and with beta 10. It is not a proof that those cells are infeasible;
 the paper reports 10 of its 12 cells as feasible. Follow-up: Linear PER-121.
+
+## Open point
+
+### Objective: largest distance or sum of distances
+The paper prints its objective as the largest pairwise distance inside a zone, but describes it in prose as the sum of the distances to the centre. The code uses the sum of the distances from each station to its hub. Which one the paper means is not settled here. If it is the largest distance, the stored objectives are not comparable with it.
 
 ## Consequences
 
