@@ -11,6 +11,7 @@ use bss_optimizer::infrastructure::data_loader::{load_instance_from_files, Parse
 use bss_optimizer::infrastructure::solver::HighsAssignmentSolver;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const DEFAULT_BALANCE: f64 = 0.2;
 const DEFAULT_PRIORITY: i32 = 5;
@@ -177,6 +178,153 @@ fn balance_of_one_passes_alpha_for_any_assignment() {
             .all(|v| v.constraint != ConstraintKind::Balance),
         "violations: {violations:?}"
     );
+}
+
+const HUB_ZONE_BALANCE: f64 = 0.2;
+const HUB_ZONE_PRIORITY: i32 = 10;
+const HUB_ZONE_ITERATIONS: usize = 3;
+const HUB_ZONE_NEIGHBORHOOD_SIZE: usize = 3;
+
+fn run_optimizer_with(
+    instance: &ParsedInstance,
+    solver: &dyn AssignmentSolverPort,
+    balance: f64,
+    priority: i32,
+    iterations: usize,
+) -> bss_optimizer::application::use_cases::OptimizationOutput {
+    let partitions =
+        BalancedKMeansClusterer.partition(&instance.stations, instance.num_clusters, SEED);
+    OptimizeDistrictingUseCase::new(
+        &instance.stations,
+        &instance.distances,
+        &instance.reachability,
+        instance.dmax,
+        &partitions,
+        solver,
+        OptimizationConfig {
+            max_iterations: iterations,
+            neighborhood_structure: vec![1],
+            neighborhood_size: HUB_ZONE_NEIGHBORHOOD_SIZE,
+            balance,
+            priority,
+            allprior: false,
+            seed: SEED,
+        },
+    )
+    .execute(|_, _, _, _| {})
+    .expect("PT_V1 has a feasible start at the tested setting")
+}
+
+#[test]
+fn every_hub_is_a_member_of_its_own_zone_on_pt_v1_at_balance_0_2_priority_10() {
+    let instance = load_small_instance();
+    let solver = HighsAssignmentSolver::new(
+        &instance.stations,
+        &instance.distances,
+        &instance.reachability,
+        &instance.priority_buckets,
+        instance.dmax,
+    );
+    let output = run_optimizer_with(
+        &instance,
+        &solver,
+        HUB_ZONE_BALANCE,
+        HUB_ZONE_PRIORITY,
+        HUB_ZONE_ITERATIONS,
+    );
+
+    for district in &output.solution.districts {
+        assert!(
+            district.member_stations.contains(&district.hub_station),
+            "hub {:?} is not in its own zone",
+            district.hub_station
+        );
+    }
+    assert!(
+        output.constraint_violations.is_empty(),
+        "violations: {:?}",
+        output.constraint_violations
+    );
+}
+
+#[test]
+fn hub_moved_into_another_zone_is_a_violation() {
+    let instance = load_small_instance();
+    let mut solution = everything_to_first_hub(&instance, instance.num_clusters);
+    let moved_hub = solution.districts[1].hub_station;
+    solution.districts[1]
+        .member_stations
+        .retain(|&member| member != moved_hub);
+    solution.districts[0].member_stations.push(moved_hub);
+    let violations = find_constraint_violations(&lenient_input(&instance, &solution));
+    assert!(violations.iter().any(|v| v.district_index == 1
+        && v.constraint == ConstraintKind::HubNotInOwnZone { hub: moved_hub }));
+}
+
+/// Delegates to the real solver and counts every solve as time-limited, so the use case's difference over one run is observable without a real time limit.
+#[derive(Debug)]
+struct EveryCallTimeLimitedSolver<'a> {
+    inner: HighsAssignmentSolver<'a>,
+    calls: AtomicUsize,
+}
+
+impl AssignmentSolverPort for EveryCallTimeLimitedSolver<'_> {
+    fn solve(
+        &self,
+        hubs: &[StationIndex],
+        balance_ratio: f64,
+        priority_tolerance: i32,
+        all_priorities: bool,
+    ) -> Option<DistrictingSolution> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner
+            .solve(hubs, balance_ratio, priority_tolerance, all_priorities)
+    }
+
+    fn time_limited_solve_count(&self) -> usize {
+        self.calls.load(Ordering::Relaxed)
+    }
+}
+
+#[test]
+fn run_reports_only_the_time_limited_solves_made_during_the_run() {
+    let instance = load_small_instance();
+    let solver = EveryCallTimeLimitedSolver {
+        inner: HighsAssignmentSolver::new(
+            &instance.stations,
+            &instance.distances,
+            &instance.reachability,
+            &instance.priority_buckets,
+            instance.dmax,
+        ),
+        calls: AtomicUsize::new(0),
+    };
+    let hubs_before_run: Vec<StationIndex> = (0..instance.num_clusters).map(StationIndex).collect();
+    let _ = solver.solve(&hubs_before_run, 1.0, i32::MAX, false);
+    let calls_before_run = solver.time_limited_solve_count();
+
+    let output = run_optimizer_with(&instance, &solver, DEFAULT_BALANCE, DEFAULT_PRIORITY, 1);
+
+    assert!(output.time_limited_solves > 0);
+    assert_eq!(
+        output.time_limited_solves,
+        solver.time_limited_solve_count() - calls_before_run
+    );
+}
+
+#[test]
+fn solver_without_a_time_limit_reports_zero_time_limited_solves() {
+    let instance = load_small_instance();
+    let solver = HighsAssignmentSolver::new(
+        &instance.stations,
+        &instance.distances,
+        &instance.reachability,
+        &instance.priority_buckets,
+        instance.dmax,
+    );
+    let output = run_optimizer_with(&instance, &solver, DEFAULT_BALANCE, DEFAULT_PRIORITY, 1);
+    assert_eq!(output.time_limited_solves, 0);
+    assert_eq!(NeverFeasibleSolver.time_limited_solve_count(), 0);
 }
 
 #[derive(Debug)]

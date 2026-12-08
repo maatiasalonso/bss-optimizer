@@ -50,6 +50,9 @@ pub enum ConstraintKind {
         member: StationIndex,
         hub: StationIndex,
     },
+    HubNotInOwnZone {
+        hub: StationIndex,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -99,6 +102,11 @@ impl std::fmt::Display for ConstraintViolation {
                 "district {}: station index {} is not reachable from hub station index {} within dmax",
                 self.district_index, member.0, hub.0
             ),
+            ConstraintKind::HubNotInOwnZone { hub } => write!(
+                f,
+                "district {}: hub station index {} is not a member of its own zone",
+                self.district_index, hub.0
+            ),
         }
     }
 }
@@ -123,6 +131,7 @@ pub fn find_constraint_violations(input: &ConstraintCheckInput) -> Vec<Constrain
             .filter_map(|&member| input.stations.get(member.0))
             .collect();
         check_district_reach(input, district_index, &mut violations);
+        check_hub_is_member(input, district_index, &mut violations);
         check_district_balance(input, district_index, &members, &mut violations);
         if let Some(targets) = &tier_targets {
             check_district_priorities(
@@ -240,6 +249,24 @@ fn check_district_reach(
                 allowed_limit: count_as_f64(district.hub_station.0),
             });
         }
+    }
+}
+
+/// Out-of-range hubs are already reported by the reach check, so they are skipped here.
+fn check_hub_is_member(
+    input: &ConstraintCheckInput,
+    district_index: usize,
+    violations: &mut Vec<ConstraintViolation>,
+) {
+    let district = &input.solution.districts[district_index];
+    let hub = district.hub_station;
+    if hub.0 < input.stations.len() && !district.member_stations.contains(&hub) {
+        violations.push(ConstraintViolation {
+            district_index,
+            constraint: ConstraintKind::HubNotInOwnZone { hub },
+            measured_value: count_as_f64(hub.0),
+            allowed_limit: count_as_f64(district_index),
+        });
     }
 }
 

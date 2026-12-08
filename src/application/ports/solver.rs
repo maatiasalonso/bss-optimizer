@@ -10,4 +10,9 @@ pub trait AssignmentSolverPort: Send + Sync {
         priority_tolerance: i32,
         all_priorities: bool,
     ) -> Option<DistrictingSolution>;
+
+    /// Solves so far that stopped at a time limit and returned their incumbent; a solver without a time limit has none.
+    fn time_limited_solve_count(&self) -> usize {
+        0
+    }
 }

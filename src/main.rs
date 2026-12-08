@@ -260,6 +260,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 exit_with_violations(&output.constraint_violations);
             }
+            if output.time_limited_solves > 0 {
+                println!(
+                    "Solver time limit: {} assignment models stopped at the time limit, so the objective depends on machine speed and load",
+                    output.time_limited_solves
+                );
+            }
         }
 
         Commands::List { db_path } => {

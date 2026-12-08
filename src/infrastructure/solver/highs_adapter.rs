@@ -6,8 +6,9 @@ use crate::domain::{
 use good_lp::WithTimeLimit;
 use good_lp::{
     constraint, default_solver, variable, variables, Expression, ResolutionError, Solution,
-    SolverModel, Variable,
+    SolutionStatus, SolverModel, Variable,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub struct HighsAssignmentSolver<'a> {
     stations: &'a [Station],
@@ -16,6 +17,7 @@ pub struct HighsAssignmentSolver<'a> {
     priority_buckets: &'a PriorityBuckets,
     dmax: Meters,
     time_limit_seconds: Option<f64>,
+    time_limited_solves: AtomicUsize,
 }
 
 impl std::fmt::Debug for HighsAssignmentSolver<'_> {
@@ -24,6 +26,10 @@ impl std::fmt::Debug for HighsAssignmentSolver<'_> {
             .field("num_stations", &self.stations.len())
             .field("dmax", &self.dmax)
             .field("time_limit_seconds", &self.time_limit_seconds)
+            .field(
+                "time_limited_solves",
+                &self.time_limited_solves.load(Ordering::Relaxed),
+            )
             .finish()
     }
 }
@@ -44,6 +50,7 @@ impl<'a> HighsAssignmentSolver<'a> {
             priority_buckets,
             dmax,
             time_limit_seconds: None,
+            time_limited_solves: AtomicUsize::new(0),
         }
     }
 
@@ -99,9 +106,24 @@ impl AssignmentSolverPort for HighsAssignmentSolver<'_> {
             }
         }
 
+        // A hub that cannot reach itself has no variable for its own zone, so no assignment can seat it there.
+        let mut hub_self_vars: Vec<Variable> = Vec::with_capacity(k);
+        for (h_idx, &hub_st) in hubs.iter().enumerate() {
+            let own_var = x_by_hub[h_idx]
+                .iter()
+                .find(|&&(st_idx, _)| st_idx == hub_st.0)
+                .map(|&(_, var)| var)?;
+            hub_self_vars.push(own_var);
+        }
+
         let mut model = vars.minimise(obj_expr).using(default_solver);
         if let Some(seconds) = self.time_limit_seconds {
             model = model.with_time_limit(seconds);
+        }
+
+        // Constraint 0: each hub is a member of its own zone (x_hub,hub == 1)
+        for own_var in hub_self_vars {
+            model.add_constraint(constraint!(own_var == 1.0));
         }
 
         // Constraint 1: Exact station assignment (sum_j x_ij == 1)
@@ -163,6 +185,9 @@ impl AssignmentSolverPort for HighsAssignmentSolver<'_> {
         // 3. Solve with HiGHS
         match model.solve() {
             Ok(solution) => {
+                if matches!(solution.status(), SolutionStatus::TimeLimit) {
+                    self.time_limited_solves.fetch_add(1, Ordering::Relaxed);
+                }
                 let mut assignments = vec![hubs[0]; n];
                 for st_idx in 0..n {
                     let mut best_h = hubs[0];
@@ -190,5 +215,9 @@ impl AssignmentSolverPort for HighsAssignmentSolver<'_> {
                 None
             }
         }
+    }
+
+    fn time_limited_solve_count(&self) -> usize {
+        self.time_limited_solves.load(Ordering::Relaxed)
     }
 }

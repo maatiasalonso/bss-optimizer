@@ -226,7 +226,7 @@ pub fn render_markdown_table(report: &PaperGridReport) -> String {
     let mut text = String::new();
     let _ = writeln!(
         text,
-        "Measured {} on {} {} ({cpu}, {} cores) with {} and bss-optimizer {}. Seed {}, {} iterations per cell, neighbourhood size {}, {} s solver limit per assignment model, {} s wall-clock cap for the grid. Hardware differs from the paper's, so no speedup ratio is claimed.",
+        "Measured {} on {} {} ({cpu}, {} cores) with {} and bss-optimizer {}. Seed {}, {} iterations per cell, neighbourhood size {}, {} s solver limit per assignment model, {} s wall-clock cap for the grid, checked before each cell starts, so a cell that starts before the cap runs to its end. Hardware differs from the paper's, so no speedup ratio is claimed.",
         report.recorded_on,
         report.machine.os,
         report.machine.cpu_architecture,
@@ -240,12 +240,12 @@ pub fn render_markdown_table(report: &PaperGridReport) -> String {
         report.wall_clock_cap_seconds,
     );
     text.push('\n');
-    text.push_str("| Instance | Stations | K | alpha | beta | Status | Feasible | Violations | Initial (m) | Best (m) | Runtime (ms) |\n");
-    text.push_str("|---|---|---|---|---|---|---|---|---|---|---|\n");
+    text.push_str("| Instance | Stations | K | alpha | beta | Status | Feasible | Violations | Initial (m) | Best (m) | Runtime (ms) | Time-limited solves |\n");
+    text.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     for row in &report.rows {
         let _ = writeln!(
             text,
-            "| {} | {} | {} | {:.1} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {:.1} | {} | {} | {} | {} | {} | {} | {} | {} |",
             row.instance_file,
             row.stations,
             row.num_clusters,
@@ -257,6 +257,7 @@ pub fn render_markdown_table(report: &PaperGridReport) -> String {
             format_optional(row.initial_objective_m),
             format_optional(row.best_objective_m),
             format_optional(row.runtime_ms),
+            format_optional(row.time_limited_solves),
         );
     }
     text.truncate(text.trim_end().len());

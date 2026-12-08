@@ -37,6 +37,9 @@ pub struct BenchmarkRow {
     pub avg_distance_m: f64,
     pub avg_radius_m: f64,
     pub avg_runtime_s: f64,
+    /// Assignment models that stopped at the solver time limit, summed over the runs.
+    #[serde(default)]
+    pub time_limited_solves: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -101,6 +104,7 @@ impl<'a> BenchmarkUseCase<'a> {
             let mut best_scores = Vec::new();
             let mut avg_radii = Vec::new();
             let mut runtimes = Vec::new();
+            let mut time_limited_solves = 0;
 
             for r in 0..runs_per_clusterer {
                 let seed = 42 + (r as u64 * 100);
@@ -135,6 +139,7 @@ impl<'a> BenchmarkUseCase<'a> {
                 best_scores.push(out.solution.total_distance.0);
                 avg_radii.push(out.solution.avg_radius);
                 runtimes.push(out.runtime_ms as f64 / 1000.0);
+                time_limited_solves += out.time_limited_solves;
             }
 
             let min_dist = *best_scores.iter().min().unwrap_or(&0);
@@ -148,6 +153,7 @@ impl<'a> BenchmarkUseCase<'a> {
                 avg_distance_m: avg_dist,
                 avg_radius_m: avg_radius,
                 avg_runtime_s: avg_runtime,
+                time_limited_solves,
             });
         }
 

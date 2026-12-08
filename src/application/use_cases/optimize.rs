@@ -58,6 +58,8 @@ pub struct OptimizationOutput {
     pub runtime_ms: u64,
     pub iterations: Vec<IterationLog>,
     pub constraint_violations: Vec<ConstraintViolation>,
+    /// Assignment models that stopped at the solver time limit during this run.
+    pub time_limited_solves: usize,
 }
 
 pub struct OptimizeDistrictingUseCase<'a> {
@@ -216,6 +218,7 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
         F: FnMut(usize, usize, Meters, bool),
     {
         let start_time = Instant::now();
+        let time_limited_solves_before = self.solver.time_limited_solve_count();
         let mut rng = StdRng::seed_from_u64(self.config.seed);
 
         let (mut current_hubs, current_sol) = self.find_initial_solution(&mut rng)?;
@@ -326,6 +329,10 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
             runtime_ms: total_runtime_ms,
             iterations: iterations_log,
             constraint_violations,
+            time_limited_solves: self
+                .solver
+                .time_limited_solve_count()
+                .saturating_sub(time_limited_solves_before),
         })
     }
 }

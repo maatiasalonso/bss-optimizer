@@ -148,6 +148,7 @@ pub fn render_benchmark_table(rows: &[BenchmarkRow]) {
             "Avg Distance (m)",
             "Avg Radius (m)",
             "Avg Time (s)",
+            "Time-limited solves",
         ]);
 
     for r in rows {
@@ -157,6 +158,7 @@ pub fn render_benchmark_table(rows: &[BenchmarkRow]) {
             format!("{:.1} m", r.avg_distance_m),
             format!("{:.1} m", r.avg_radius_m),
             format!("{:.2} s", r.avg_runtime_s),
+            r.time_limited_solves.to_string(),
         ]);
     }
     println!("\n{summary_table}");

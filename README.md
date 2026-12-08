@@ -47,22 +47,22 @@ cargo run --release -- paper-grid --from-file --update-readme
 `--from-file` re-renders the stored report without running anything. Running `paper-grid` without it re-measures the whole grid, overwrites the stored file; the runtime column shows how long that takes. See [CONTRIBUTING.md](CONTRIBUTING.md) for when to do that.
 
 <!-- paper-grid:start -->
-Measured 2026-12-06 on macos aarch64 (Apple M1 Pro, 8 cores) with HiGHS via good_lp and bss-optimizer 0.2.0. Seed 42, 20 iterations per cell, neighbourhood size 3, 10 s solver limit per assignment model, 1200 s wall-clock cap for the grid. Hardware differs from the paper's, so no speedup ratio is claimed.
+Measured 2026-12-08 on macos aarch64 (Apple M1 Pro, 8 cores) with HiGHS via good_lp and bss-optimizer 0.2.0. Seed 42, 20 iterations per cell, neighbourhood size 3, 10 s solver limit per assignment model, 1200 s wall-clock cap for the grid, checked before each cell starts, so a cell that starts before the cap runs to its end. Hardware differs from the paper's, so no speedup ratio is claimed.
 
-| Instance | Stations | K | alpha | beta | Status | Feasible | Violations | Initial (m) | Best (m) | Runtime (ms) |
-|---|---|---|---|---|---|---|---|---|---|---|
-| data/PT_V1.dat | 224 | 7 | 0.2 | 5 | solved | yes | 0 | 177346 | 161245 | 14104 |
-| data/PT_V1.dat | 224 | 7 | 0.2 | 10 | solved | yes | 0 | 176918 | 160855 | 15716 |
-| data/PT_V1.dat | 224 | 7 | 0.5 | 5 | solved | yes | 0 | 157068 | 138930 | 3824 |
-| data/PT_V1.dat | 224 | 7 | 0.5 | 10 | solved | yes | 0 | 155612 | 134943 | 2910 |
-| data/PT_V2.dat | 228 | 7 | 0.2 | 5 | no feasible start | - | - | - | - | - |
-| data/PT_V2.dat | 228 | 7 | 0.2 | 10 | no feasible start | - | - | - | - | - |
-| data/PT_V2.dat | 228 | 7 | 0.5 | 5 | solved | yes | 0 | 190816 | 166974 | 4633 |
-| data/PT_V2.dat | 228 | 7 | 0.5 | 10 | solved | yes | 0 | 190393 | 166912 | 5216 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 5 | solved | yes | 0 | 371807 | 336306 | 385047 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 10 | solved | yes | 0 | 369700 | 334866 | 433090 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 5 | solved | yes | 0 | 333416 | 291259 | 22700 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 10 | solved | yes | 0 | 330161 | 289460 | 23716 |
+| Instance | Stations | K | alpha | beta | Status | Feasible | Violations | Initial (m) | Best (m) | Runtime (ms) | Time-limited solves |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| data/PT_V1.dat | 224 | 7 | 0.2 | 5 | solved | yes | 0 | 177346 | 162242 | 34372 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.2 | 10 | solved | yes | 0 | 176918 | 161848 | 18964 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.5 | 5 | solved | yes | 0 | 157068 | 138930 | 3669 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.5 | 10 | solved | yes | 0 | 155612 | 134943 | 3389 | 0 |
+| data/PT_V2.dat | 228 | 7 | 0.2 | 5 | no feasible start | - | - | - | - | - | - |
+| data/PT_V2.dat | 228 | 7 | 0.2 | 10 | no feasible start | - | - | - | - | - | - |
+| data/PT_V2.dat | 228 | 7 | 0.5 | 5 | solved | yes | 0 | 187517 | 166241 | 7400 | 0 |
+| data/PT_V2.dat | 228 | 7 | 0.5 | 10 | solved | yes | 0 | 187517 | 165815 | 6562 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 5 | solved | yes | 0 | 371070 | 335877 | 399858 | 98 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 10 | solved | yes | 0 | 369700 | 334866 | 421162 | 119 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 5 | solved | yes | 0 | 333416 | 291259 | 77833 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 10 | solved | yes | 0 | 330161 | 289460 | 39673 | 0 |
 <!-- paper-grid:end -->
 
 How to read it:
