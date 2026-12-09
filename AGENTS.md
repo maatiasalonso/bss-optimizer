@@ -167,10 +167,6 @@ cargo run --release -- paper-grid --from-file --update-readme
 
 ---
 
-## 7. Linear
-
-Issues live in the Linear workspace `personal-software-engineer`, team `PER`. Always pass `--workspace personal-software-engineer` to Linear commands.
-
-## 8. Numbers in the docs
+## 7. Numbers in the docs
 * Every number in `README.md`, `ARCHITECTURE.md` and this file must be in `benchmarks/paper-grid.json` or in the paper's tables, with its source named. A paper number that was not extracted reads "not extracted".
 * Do not add speedup multipliers or superlatives. The README table between the `paper-grid:start` and `paper-grid:end` markers is written by `paper-grid --update-readme`, never by hand.

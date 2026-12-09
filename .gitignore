@@ -16,3 +16,6 @@ receipts/*.json
 # Local generated GeoJSON maps
 *.geojson
 !districts.geojson
+
+# Local tool configuration (kept local)
+.linear.toml

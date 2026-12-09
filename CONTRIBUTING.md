@@ -129,10 +129,6 @@ Every number in the README comes from `benchmarks/paper-grid.json`, from `benchm
 * **Health signal after merge**: the required check **Build, Test & Lint** on `master` and on every pull request. GitHub e-mails the owner when a run fails.
 * **When it is red**: `master` is fixed forward or reverted, in both cases by pull request. A gate is never disabled to get a change through.
 
-## 6. Issue tracking
-
-Issues live in the Linear workspace `personal-software-engineer`, team `PER`. Always pass `--workspace personal-software-engineer` to Linear commands.
-
-## 7. Code of Conduct
+## 6. Code of Conduct
 
 We are committed to providing a welcoming, inclusive, and professional environment for everyone. Please be respectful, constructive, and collaborative in all discussions and pull requests.
