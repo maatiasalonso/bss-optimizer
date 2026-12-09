@@ -85,7 +85,7 @@ between them is replaced. No directory is created. Both refusals happen before a
 
 The grid was measured again on 2026-12-08, after the rule that forces each hub into its own zone (ADR 0002). Objectives of
 some rows changed against the earlier file. The 452-station rows at alpha 0.2 have 98 and 119 time-limited solves, so they
-depend on machine speed and load. The machine was under heavy unrelated load during this measurement (load averages of 42, 54 and 69 over the last 1, 5 and 15 minutes when the run ended, on 8 cores): the runtime column of this measurement is an upper bound, not a clean timing. Objectives and
+depend on machine speed and load. The machine was under heavy unrelated load during this measurement (load averages of 42, 54 and 69 over the last 1, 5 and 15 minutes when the run ended, on 8 cores; read with uptime, the stored file has no field for it): the runtime column of this measurement is an upper bound, not a clean timing. Objectives and
 feasibility do not depend on load, except in the rows with time-limited solves.
 
 ## Refresh

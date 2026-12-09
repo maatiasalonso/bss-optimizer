@@ -2355,7 +2355,7 @@ impl WorkflowAnchors {
         assert_eq!(
             self.rendered_text.matches(replaced_text).count(),
             1,
-            "the regression input must anchor on text that occurs once in the rendered workflow: {replaced_text:?}"
+            "tests/docs_drift.rs: a regression input replaces {replaced_text:?}, which must occur exactly once in the workflow rendered from CI_WORKFLOW_DESCRIPTION; change that regression input so that it replaces text that occurs once"
         );
         self.rendered_text
             .replacen(replaced_text, replacement_text, 1)
@@ -2975,7 +2975,11 @@ fn legitimate_dual_edits() -> Vec<LegitimateEdit> {
             description_with_step_replaced(
                 cache_index,
                 WorkflowStep {
-                    step_name: "Cache Cargo",
+                    step_name: value_other_than(
+                        steps[cache_index].step_name,
+                        "Cache Cargo",
+                        "Cache Build Artifacts",
+                    ),
                     ..steps[cache_index]
                 },
             ),
@@ -2984,7 +2988,11 @@ fn legitimate_dual_edits() -> Vec<LegitimateEdit> {
         (
             "another runner",
             CiWorkflowDescription {
-                runner: "ubuntu-24.04",
+                runner: value_other_than(
+                    CI_WORKFLOW_DESCRIPTION.runner,
+                    "ubuntu-24.04",
+                    "ubuntu-22.04",
+                ),
                 ..CI_WORKFLOW_DESCRIPTION
             },
             unchanged_references.clone(),
@@ -2992,7 +3000,11 @@ fn legitimate_dual_edits() -> Vec<LegitimateEdit> {
         (
             "another workflow name",
             CiWorkflowDescription {
-                workflow_name: "Rust CI",
+                workflow_name: value_other_than(
+                    CI_WORKFLOW_DESCRIPTION.workflow_name,
+                    "Rust CI",
+                    "Pipeline",
+                ),
                 ..CI_WORKFLOW_DESCRIPTION
             },
             unchanged_references.clone(),
@@ -3000,7 +3012,11 @@ fn legitimate_dual_edits() -> Vec<LegitimateEdit> {
         (
             "another colour setting",
             CiWorkflowDescription {
-                terminal_color: "never",
+                terminal_color: value_other_than(
+                    CI_WORKFLOW_DESCRIPTION.terminal_color,
+                    "never",
+                    "auto",
+                ),
                 ..CI_WORKFLOW_DESCRIPTION
             },
             unchanged_references.clone(),
@@ -3008,7 +3024,7 @@ fn legitimate_dual_edits() -> Vec<LegitimateEdit> {
         (
             "another push branch",
             CiWorkflowDescription {
-                push_branch: "main",
+                push_branch: value_other_than(CI_WORKFLOW_DESCRIPTION.push_branch, "main", "trunk"),
                 ..CI_WORKFLOW_DESCRIPTION
             },
             unchanged_references.clone(),
@@ -3019,6 +3035,19 @@ fn legitimate_dual_edits() -> Vec<LegitimateEdit> {
             unchanged_references,
         ),
     ]
+}
+
+/// An example value for a legitimate edit that differs from the current one, so the example stays an edit after the workflow adopts it.
+fn value_other_than(
+    current_value: &str,
+    first_choice: &'static str,
+    second_choice: &'static str,
+) -> &'static str {
+    if current_value == first_choice {
+        second_choice
+    } else {
+        first_choice
+    }
 }
 
 #[test]
