@@ -1,13 +1,15 @@
-use bss_optimizer::application::ports::{AssignmentSolverPort, SpatialClustererPort};
+use bss_optimizer::application::ports::{
+    AssignmentSolverPort, CellLayoutPort, SpatialClustererPort,
+};
 use bss_optimizer::application::use_cases::{
-    OptimizationConfig, OptimizeDistrictingUseCase, PaperGridConfig, PaperGridEnvironmentPort,
-    PaperGridError, PaperGridInstanceView, PaperGridSolverLimits, PaperGridStatus,
-    PaperGridUseCase,
+    OptimizationConfig, OptimizeDistrictingUseCase, PaperGridCellRule, PaperGridConfig,
+    PaperGridEnvironmentPort, PaperGridError, PaperGridInstanceView, PaperGridSolverLimits,
+    PaperGridStatus, PaperGridUseCase,
 };
 use bss_optimizer::domain::{
     find_constraint_violations, ConstraintCheckInput, DistrictingSolution, StationIndex,
 };
-use bss_optimizer::infrastructure::clustering::BalancedKMeansClusterer;
+use bss_optimizer::infrastructure::clustering::{BalancedKMeansClusterer, PaperCellGrid};
 use bss_optimizer::infrastructure::data_loader::load_instance_from_files;
 use bss_optimizer::infrastructure::export::{
     read_paper_grid_report, render_markdown_table, replace_between_markers,
@@ -24,7 +26,9 @@ const SHORT_SOLVER_LIMITS: PaperGridSolverLimits = PaperGridSolverLimits {
     time_limit_seconds: 1.0,
     mip_gap: 0.02,
 };
-const EXPECTED_GRID_ROW_COUNT: usize = 12;
+/// Three instances, four settings, two allocation rules.
+const EXPECTED_GRID_ROW_COUNT: usize = 24;
+const PAPER_CELL_GRID_NAME: &str = "Grid cells of the paper";
 const EXPECTED_INSTANCES: [&str; 3] =
     ["data/PT_V1.dat", "data/PT_V2.dat", "data/Ins_PT_452_15.dat"];
 const README_WITH_MARKERS: &str =
@@ -111,6 +115,7 @@ fn quick_profile_feasibility_equals_checker_verdict() {
         priority_tolerance: row.priority_beta,
         num_clusters: instance.num_clusters,
         all_priorities: instance.default_allprior,
+        cell_neighborhood: None,
     });
 
     assert_eq!(row.is_feasible, Some(violations.is_empty()));
@@ -125,18 +130,32 @@ fn committed_report_has_one_row_per_grid_cell() {
     for instance in EXPECTED_INSTANCES {
         for alpha in [0.2, 0.5] {
             for beta in [5, 10] {
-                let matching = report
-                    .rows
-                    .iter()
-                    .filter(|row| {
-                        row.instance_file == instance
-                            && (row.balance_alpha - alpha).abs() < f64::EPSILON
-                            && row.priority_beta == beta
-                    })
-                    .count();
-                assert_eq!(matching, 1, "{instance} alpha {alpha} beta {beta}");
+                for cell_rule in [PaperGridCellRule::Free, PaperGridCellRule::NeighbourCells] {
+                    let matching = report
+                        .rows
+                        .iter()
+                        .filter(|row| {
+                            row.instance_file == instance
+                                && (row.balance_alpha - alpha).abs() < f64::EPSILON
+                                && row.priority_beta == beta
+                                && row.cell_rule == cell_rule
+                        })
+                        .count();
+                    assert_eq!(
+                        matching, 1,
+                        "{instance} alpha {alpha} beta {beta} {cell_rule:?}"
+                    );
+                }
             }
         }
+    }
+    for row in &report.rows {
+        let is_on_the_paper_grid = row.partition.as_deref() == Some(PAPER_CELL_GRID_NAME);
+        assert_eq!(
+            is_on_the_paper_grid,
+            row.cell_rule == PaperGridCellRule::NeighbourCells
+        );
+        assert!(row.partition.is_some());
     }
     for row in &report.rows {
         assert_eq!(
@@ -161,6 +180,34 @@ fn renderer_gives_the_same_text_twice() {
     assert!(first.contains("no speedup ratio is claimed"));
     assert!(first.contains("checked before each cell starts"));
     assert!(first.contains("| Time-limited solves |"));
+    assert!(first.contains("| Allocation |"));
+    assert!(first.contains("| neighbour cells |"));
+    assert!(first.contains("two allocation rules"));
+}
+
+#[test]
+fn renderer_names_one_rule_when_the_report_holds_free_rows_only() {
+    let mut report = load_committed_report();
+    report
+        .rows
+        .retain(|row| row.cell_rule == PaperGridCellRule::Free);
+    let text = render_markdown_table(&report);
+    assert!(!text.contains("two allocation rules"));
+    assert!(!text.contains("| neighbour cells |"));
+    assert!(text.contains("| free |"));
+}
+
+#[test]
+fn row_written_before_the_cell_rule_existed_reads_as_a_free_row() {
+    let report = load_committed_report();
+    let mut row_json = serde_json::to_value(&report.quick_row).unwrap();
+    let fields = row_json.as_object_mut().unwrap();
+    fields.remove("cell_rule");
+    fields.remove("partition");
+    let older_row: bss_optimizer::application::use_cases::PaperGridRow =
+        serde_json::from_value(row_json).unwrap();
+    assert_eq!(older_row.cell_rule, PaperGridCellRule::Free);
+    assert_eq!(older_row.partition, None);
 }
 
 #[test]
@@ -319,6 +366,7 @@ impl PaperGridEnvironmentPort for NeverSolvesEnvironment {
         &self,
         instance_path: &Path,
         _solver_limits: PaperGridSolverLimits,
+        _cell_layout: Option<&dyn CellLayoutPort>,
         visit: &mut dyn FnMut(&PaperGridInstanceView<'_>),
     ) -> Result<(), PaperGridError> {
         let instance = load_instance_from_files(instance_path, GEODATA_PATH).map_err(|error| {
@@ -335,9 +383,30 @@ impl PaperGridEnvironmentPort for NeverSolvesEnvironment {
             num_clusters: instance.num_clusters,
             default_allprior: instance.default_allprior,
             solver: &NeverSolvesSolver,
+            cell_neighborhood: None,
         });
         Ok(())
     }
+}
+
+#[test]
+fn grid_with_a_cell_layout_measures_each_setting_under_both_rules_side_by_side() {
+    let mut config = PaperGridConfig::paper_profile(SHORT_SOLVER_LIMITS, Duration::from_secs(3600));
+    config.instance_paths = vec![PathBuf::from("data/PT_V1.dat")];
+    let results = PaperGridUseCase::new(&NeverSolvesEnvironment, &BalancedKMeansClusterer, config)
+        .with_cell_layout(Some(&PaperCellGrid))
+        .execute()
+        .unwrap();
+
+    assert_eq!(results.rows.len(), 8);
+    for pair in results.rows.chunks(2) {
+        assert_eq!(pair[0].cell_rule, PaperGridCellRule::Free);
+        assert_eq!(pair[1].cell_rule, PaperGridCellRule::NeighbourCells);
+        assert_eq!(pair[1].partition.as_deref(), Some(PAPER_CELL_GRID_NAME));
+        assert!((pair[0].balance_alpha - pair[1].balance_alpha).abs() < f64::EPSILON);
+        assert_eq!(pair[0].priority_beta, pair[1].priority_beta);
+    }
+    assert_eq!(results.quick_row.cell_rule, PaperGridCellRule::Free);
 }
 
 #[test]

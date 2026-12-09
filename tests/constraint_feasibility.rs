@@ -51,6 +51,7 @@ fn check(
         priority_tolerance,
         num_clusters: solution.hubs.len(),
         all_priorities,
+        cell_neighborhood: None,
     })
 }
 
@@ -432,6 +433,7 @@ fn lenient_input<'a>(
         priority_tolerance: i32::MAX,
         num_clusters: solution.hubs.len(),
         all_priorities: false,
+        cell_neighborhood: None,
     }
 }
 

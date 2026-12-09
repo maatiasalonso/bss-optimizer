@@ -161,6 +161,13 @@ pub enum Commands {
         )]
         max_stale_iterations: Option<usize>,
 
+        #[arg(
+            long,
+            conflicts_with = "method",
+            help = "Grid-cell rule of the paper: a station goes only to a hub in its own grid cell or in a cell beside it, and a hub swap stays within those cells. It brings its own grid, so it cannot be combined with --method"
+        )]
+        neighbor_cells: bool,
+
         #[arg(short, long, value_parser = parse_balance_ratio)]
         balance: Option<f64>,
 
@@ -322,6 +329,30 @@ mod tests {
             }
             _ => panic!("expected run command"),
         }
+    }
+
+    #[test]
+    fn run_accepts_the_neighbour_cell_rule_of_the_paper() {
+        let cli = Cli::try_parse_from(["bss-optimizer", "run", "--neighbor-cells"])
+            .expect("the rule needs no value");
+
+        match cli.command {
+            Commands::Run { neighbor_cells, .. } => assert!(neighbor_cells),
+            _ => panic!("expected run command"),
+        }
+    }
+
+    #[test]
+    fn run_refuses_the_neighbour_cell_rule_together_with_a_method() {
+        // The rule brings its own grid; a clustering method beside it would be silently ignored.
+        let refused = Cli::try_parse_from([
+            "bss-optimizer",
+            "run",
+            "--neighbor-cells",
+            "--method",
+            "grid",
+        ]);
+        assert!(refused.is_err());
     }
 
     #[test]

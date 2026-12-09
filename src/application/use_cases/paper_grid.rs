@@ -1,10 +1,10 @@
 use super::optimize::{
     OptimizationConfig, OptimizationOutput, OptimizeDistrictingUseCase, OptimizeError,
 };
-use crate::application::ports::{AssignmentSolverPort, SpatialClustererPort};
+use crate::application::ports::{AssignmentSolverPort, CellLayoutPort, SpatialClustererPort};
 use crate::domain::{
-    find_constraint_violations, ConstraintCheckInput, DistanceMatrix, DistrictingSolution, Meters,
-    PriorityTier, ReachabilityMap, Station,
+    find_constraint_violations, CellNeighborhood, ConstraintCheckInput, DistanceMatrix,
+    DistrictingSolution, Meters, PriorityTier, ReachabilityMap, Station,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -38,7 +38,18 @@ pub enum PaperGridStatus {
     NotRunWallClockCap,
 }
 
-/// One measured cell of the grid: an instance at one (alpha, beta) setting.
+/// Which hubs a station may go to, and which stations a hub may be swapped with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaperGridCellRule {
+    /// Any hub within reach; a hub swap stays inside its clustering group.
+    #[default]
+    Free,
+    /// The rule of the paper: the own grid cell or a cell beside it, for assignments and for hub swaps.
+    NeighbourCells,
+}
+
+/// One measured cell of the grid: an instance at one (alpha, beta) setting under one cell rule.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PaperGridRow {
     pub instance_file: String,
@@ -75,6 +86,12 @@ pub struct PaperGridRow {
     /// Iterations the cell ran before it stopped; absent in reports written before it was counted.
     #[serde(default)]
     pub iterations_run: Option<usize>,
+    /// Reports written before the neighbour-cell rule existed hold free rows only.
+    #[serde(default)]
+    pub cell_rule: PaperGridCellRule,
+    /// Name of the clustering or of the grid the row started from; absent in reports written before it was stored.
+    #[serde(default)]
+    pub partition: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -144,6 +161,10 @@ pub enum PaperGridError {
         instance_file: String,
         reason: String,
     },
+    CellLayoutUnavailable {
+        instance_file: String,
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for PaperGridError {
@@ -155,6 +176,13 @@ impl std::fmt::Display for PaperGridError {
             } => write!(
                 f,
                 "paper-grid cannot load instance {instance_file}: {reason}"
+            ),
+            Self::CellLayoutUnavailable {
+                instance_file,
+                reason,
+            } => write!(
+                f,
+                "paper-grid cannot lay grid cells over instance {instance_file}: {reason}"
             ),
         }
     }
@@ -171,14 +199,18 @@ pub struct PaperGridInstanceView<'a> {
     pub num_clusters: usize,
     pub default_allprior: bool,
     pub solver: &'a dyn AssignmentSolverPort,
+    /// Set under the neighbour-cell rule; `reachability` and `solver` are then already limited to those cells.
+    pub cell_neighborhood: Option<&'a CellNeighborhood>,
 }
 
 /// Loads an instance and builds its solver, so the use case stays free of file and solver crates.
 pub trait PaperGridEnvironmentPort: std::fmt::Debug {
+    /// With a cell layout the view carries its cells, and a reachability and a solver limited to neighbouring cells.
     fn with_instance(
         &self,
         instance_path: &Path,
         solver_limits: PaperGridSolverLimits,
+        cell_layout: Option<&dyn CellLayoutPort>,
         visit: &mut dyn FnMut(&PaperGridInstanceView<'_>),
     ) -> Result<(), PaperGridError>;
 }
@@ -187,6 +219,7 @@ pub struct PaperGridUseCase<'a> {
     environment: &'a dyn PaperGridEnvironmentPort,
     clusterer: &'a dyn SpatialClustererPort,
     config: PaperGridConfig,
+    cell_layout: Option<&'a dyn CellLayoutPort>,
 }
 
 impl std::fmt::Debug for PaperGridInstanceView<'_> {
@@ -195,6 +228,7 @@ impl std::fmt::Debug for PaperGridInstanceView<'_> {
             .field("stations_count", &self.stations.len())
             .field("num_clusters", &self.num_clusters)
             .field("dmax", &self.dmax)
+            .field("has_cell_neighborhood", &self.cell_neighborhood.is_some())
             .finish()
     }
 }
@@ -203,6 +237,7 @@ impl std::fmt::Debug for PaperGridUseCase<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PaperGridUseCase")
             .field("config", &self.config)
+            .field("has_cell_layout", &self.cell_layout.is_some())
             .finish()
     }
 }
@@ -225,7 +260,15 @@ impl<'a> PaperGridUseCase<'a> {
             environment,
             clusterer,
             config,
+            cell_layout: None,
         }
+    }
+
+    /// With a layout, every grid cell is also measured under the neighbour-cell rule of the paper, on that grid.
+    #[must_use]
+    pub fn with_cell_layout(mut self, cell_layout: Option<&'a dyn CellLayoutPort>) -> Self {
+        self.cell_layout = cell_layout;
+        self
     }
 
     pub fn execute(&self) -> Result<PaperGridResults, PaperGridError> {
@@ -242,18 +285,39 @@ impl<'a> PaperGridUseCase<'a> {
 
         for instance_path in &self.config.instance_paths {
             let settings = self.grid_settings();
-            self.environment.with_instance(
-                instance_path,
-                self.config.solver_limits,
-                &mut |view| {
-                    for setting in &settings {
-                        let is_cap_passed = grid_started_at.elapsed() >= self.config.wall_clock_cap;
-                        let row = self.measure_cell(view, instance_path, *setting, is_cap_passed);
-                        on_row(&row);
-                        rows.push(row);
+            let mut rows_by_rule: Vec<Vec<PaperGridRow>> = Vec::new();
+            for cell_rule in self.cell_rules() {
+                let mut rule_rows = Vec::with_capacity(settings.len());
+                self.environment.with_instance(
+                    instance_path,
+                    self.config.solver_limits,
+                    self.layout_for(cell_rule),
+                    &mut |view| {
+                        for setting in &settings {
+                            let is_cap_passed =
+                                grid_started_at.elapsed() >= self.config.wall_clock_cap;
+                            let row = self.measure_cell(
+                                view,
+                                instance_path,
+                                *setting,
+                                cell_rule,
+                                is_cap_passed,
+                            );
+                            on_row(&row);
+                            rule_rows.push(row);
+                        }
+                    },
+                )?;
+                rows_by_rule.push(rule_rows);
+            }
+            // One setting after another, each rule beside the other, so the two modes read as pairs.
+            for setting_position in 0..settings.len() {
+                for rule_rows in &rows_by_rule {
+                    if let Some(row) = rule_rows.get(setting_position) {
+                        rows.push(row.clone());
                     }
-                },
-            )?;
+                }
+            }
         }
 
         // The quick cell always runs: the stored file carries its row for the test comparison.
@@ -267,11 +331,13 @@ impl<'a> PaperGridUseCase<'a> {
         self.environment.with_instance(
             &self.config.quick_instance_path,
             self.config.solver_limits,
+            None,
             &mut |view| {
                 quick_rows.push(self.measure_cell(
                     view,
                     &self.config.quick_instance_path,
                     quick_setting,
+                    PaperGridCellRule::Free,
                     false,
                 ));
             },
@@ -284,6 +350,29 @@ impl<'a> PaperGridUseCase<'a> {
             })?;
 
         Ok(PaperGridResults { rows, quick_row })
+    }
+
+    /// Free allocation always; the neighbour-cell rule only when a grid was given to lay over the instances.
+    fn cell_rules(&self) -> Vec<PaperGridCellRule> {
+        let mut cell_rules = vec![PaperGridCellRule::Free];
+        if self.cell_layout.is_some() {
+            cell_rules.push(PaperGridCellRule::NeighbourCells);
+        }
+        cell_rules
+    }
+
+    fn layout_for(&self, cell_rule: PaperGridCellRule) -> Option<&'a dyn CellLayoutPort> {
+        match cell_rule {
+            PaperGridCellRule::Free => None,
+            PaperGridCellRule::NeighbourCells => self.cell_layout,
+        }
+    }
+
+    fn partition_name(&self, cell_rule: PaperGridCellRule) -> &'static str {
+        self.layout_for(cell_rule).map_or_else(
+            || self.clusterer.algorithm_name(),
+            CellLayoutPort::layout_name,
+        )
     }
 
     fn grid_settings(&self) -> Vec<CellSetting> {
@@ -306,9 +395,10 @@ impl<'a> PaperGridUseCase<'a> {
         view: &PaperGridInstanceView<'_>,
         instance_path: &Path,
         setting: CellSetting,
+        cell_rule: PaperGridCellRule,
         is_cap_passed: bool,
     ) -> PaperGridRow {
-        let mut row = self.empty_row(view, instance_path, setting);
+        let mut row = self.empty_row(view, instance_path, setting, cell_rule);
         if is_cap_passed {
             row.status = PaperGridStatus::NotRunWallClockCap;
             row.no_solution_within_cap = true;
@@ -330,9 +420,14 @@ impl<'a> PaperGridUseCase<'a> {
         view: &PaperGridInstanceView<'_>,
         setting: CellSetting,
     ) -> Result<OptimizationOutput, OptimizeError> {
-        let partitions =
-            self.clusterer
-                .partition(view.stations, view.num_clusters, PAPER_GRID_SEED);
+        // Under the neighbour-cell rule the grid cells are the groups; otherwise the clustering makes them.
+        let partitions = view.cell_neighborhood.map_or_else(
+            || {
+                self.clusterer
+                    .partition(view.stations, view.num_clusters, PAPER_GRID_SEED)
+            },
+            |cells| cells.cells().to_vec(),
+        );
         OptimizeDistrictingUseCase::new(
             view.stations,
             view.distances,
@@ -351,6 +446,7 @@ impl<'a> PaperGridUseCase<'a> {
                 seed: PAPER_GRID_SEED,
             },
         )
+        .with_cell_neighborhood(view.cell_neighborhood)
         .execute(|_, _, _, _| {})
     }
 
@@ -359,6 +455,7 @@ impl<'a> PaperGridUseCase<'a> {
         view: &PaperGridInstanceView<'_>,
         instance_path: &Path,
         setting: CellSetting,
+        cell_rule: PaperGridCellRule,
     ) -> PaperGridRow {
         PaperGridRow {
             instance_file: instance_path.display().to_string(),
@@ -386,6 +483,8 @@ impl<'a> PaperGridUseCase<'a> {
             solver_mip_gap: Some(self.config.solver_limits.mip_gap),
             stale_iteration_limit: setting.max_stale_iterations,
             iterations_run: None,
+            cell_rule,
+            partition: Some(self.partition_name(cell_rule).to_string()),
         }
     }
 
@@ -404,6 +503,7 @@ impl<'a> PaperGridUseCase<'a> {
             priority_tolerance: setting.priority,
             num_clusters: view.num_clusters,
             all_priorities: view.default_allprior,
+            cell_neighborhood: view.cell_neighborhood,
         });
         let tier1_counts = tier1_counts_per_district(&output.solution);
         row.is_feasible = Some(violations.is_empty());

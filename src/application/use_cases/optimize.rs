@@ -1,11 +1,12 @@
 use crate::application::ports::{AssignmentSolverPort, IterationLog};
 use crate::domain::{
-    find_constraint_violations, ConstraintCheckInput, ConstraintViolation, DistanceMatrix,
-    DistrictingSolution, Meters, ReachabilityMap, Station, StationIndex,
+    find_constraint_violations, CellNeighborhood, ConstraintCheckInput, ConstraintViolation,
+    DistanceMatrix, DistrictingSolution, Meters, ReachabilityMap, Station, StationIndex,
 };
 use rand::prelude::*;
 use rand::rngs::StdRng;
 use rayon::prelude::*;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -72,6 +73,7 @@ pub struct OptimizeDistrictingUseCase<'a> {
     cluster_partitions: &'a [Vec<StationIndex>],
     solver: &'a dyn AssignmentSolverPort,
     config: OptimizationConfig,
+    cell_neighborhood: Option<&'a CellNeighborhood>,
 }
 
 impl std::fmt::Debug for OptimizeDistrictingUseCase<'_> {
@@ -80,6 +82,7 @@ impl std::fmt::Debug for OptimizeDistrictingUseCase<'_> {
             .field("stations_count", &self.stations.len())
             .field("dmax", &self.dmax)
             .field("config", &self.config)
+            .field("has_cell_neighborhood", &self.cell_neighborhood.is_some())
             .finish()
     }
 }
@@ -102,6 +105,32 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
             cluster_partitions,
             solver,
             config,
+            cell_neighborhood: None,
+        }
+    }
+
+    /// Follows the grid-cell rule of the paper: a hub swap stays within the cell of the hub and the cells beside it, and the
+    /// final check requires every station to sit in the cell of its hub or beside it. The caller gives the solver and this
+    /// use case a reachability already restricted to those cells, and the cells as `cluster_partitions`.
+    #[must_use]
+    pub fn with_cell_neighborhood(
+        mut self,
+        cell_neighborhood: Option<&'a CellNeighborhood>,
+    ) -> Self {
+        self.cell_neighborhood = cell_neighborhood;
+        self
+    }
+
+    /// Stations that may replace `old_hub`: its group, or under the grid-cell rule its cell and the cells beside it.
+    fn swap_pool(&self, group_index: usize, old_hub: StationIndex) -> Cow<'_, [StationIndex]> {
+        let cell_pool = self.cell_neighborhood.and_then(|cells| {
+            cells
+                .cell_of(old_hub)
+                .map(|cell| cells.stations_in_and_beside(cell))
+        });
+        match cell_pool {
+            Some(pool) => Cow::Owned(pool),
+            None => Cow::Borrowed(&self.cluster_partitions[group_index]),
         }
     }
 
@@ -177,9 +206,9 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
             }
 
             for &c_idx in swap_clusters {
-                let members = &self.cluster_partitions[c_idx];
+                let old_hub = new_hubs[c_idx];
+                let members = self.swap_pool(c_idx, old_hub);
                 if members.len() > 1 {
-                    let old_hub = new_hubs[c_idx];
                     let candidates: Vec<StationIndex> = members
                         .iter()
                         .copied()
@@ -346,6 +375,7 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
             priority_tolerance: self.config.priority,
             num_clusters: self.cluster_partitions.len(),
             all_priorities: self.config.allprior,
+            cell_neighborhood: self.cell_neighborhood,
         });
 
         Ok(OptimizationOutput {
