@@ -153,6 +153,21 @@ fn renderer_gives_the_same_text_twice() {
     let first = render_markdown_table(&report);
     assert_eq!(first, render_markdown_table(&report));
     assert!(first.contains("no speedup ratio is claimed"));
+    assert!(first.contains("checked before each cell starts"));
+    assert!(first.contains("| Time-limited solves |"));
+}
+
+#[test]
+fn row_written_before_time_limited_solves_were_counted_still_reads() {
+    let report = load_committed_report();
+    let mut row_json = serde_json::to_value(&report.quick_row).unwrap();
+    row_json
+        .as_object_mut()
+        .unwrap()
+        .remove("time_limited_solves");
+    let older_row: bss_optimizer::application::use_cases::PaperGridRow =
+        serde_json::from_value(row_json).unwrap();
+    assert_eq!(older_row.time_limited_solves, None);
 }
 
 #[test]

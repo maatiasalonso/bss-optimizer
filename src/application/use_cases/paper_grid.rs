@@ -59,6 +59,9 @@ pub struct PaperGridRow {
     pub best_objective_m: Option<u32>,
     pub num_improvements: Option<usize>,
     pub runtime_ms: Option<u64>,
+    /// Assignment models that stopped at the solver time limit; absent in reports written before it was counted.
+    #[serde(default)]
+    pub time_limited_solves: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -334,6 +337,7 @@ impl<'a> PaperGridUseCase<'a> {
             best_objective_m: None,
             num_improvements: None,
             runtime_ms: None,
+            time_limited_solves: None,
         }
     }
 
@@ -363,6 +367,7 @@ impl<'a> PaperGridUseCase<'a> {
         row.best_objective_m = Some(output.solution.total_distance.0);
         row.num_improvements = Some(output.num_improvements);
         row.runtime_ms = Some(output.runtime_ms);
+        row.time_limited_solves = Some(output.time_limited_solves);
     }
 }
 
