@@ -161,7 +161,7 @@ fn test_sqlite_repository_persistence() {
         config,
     );
 
-    let out = use_case.execute(|_, _, _, _| {});
+    let out = use_case.execute(|_, _, _, _| {}).expect("feasible start");
     assert_eq!(out.solution.assignments.len(), instance.num_stations);
     assert_eq!(
         out.solution.total_distance.0,
