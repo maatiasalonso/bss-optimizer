@@ -42,6 +42,8 @@ impl std::error::Error for OptimizeError {}
 #[derive(Debug, Clone)]
 pub struct OptimizationConfig {
     pub max_iterations: usize,
+    /// Stop after this many consecutive iterations without improvement; `None` runs every iteration.
+    pub max_stale_iterations: Option<usize>,
     pub neighborhood_structure: Vec<usize>,
     pub neighborhood_size: usize,
     pub balance: f64,
@@ -211,6 +213,40 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
         candidates
     }
 
+    /// Solves every candidate hub set and returns the feasible ones, best first; ties are broken by hub set so the order is stable.
+    fn evaluate_candidates(
+        &self,
+        candidates: Vec<Vec<StationIndex>>,
+    ) -> Vec<(Vec<StationIndex>, DistrictingSolution)> {
+        // Rayon parallel evaluation across cores
+        let mut results: Vec<(Vec<StationIndex>, DistrictingSolution)> = candidates
+            .into_par_iter()
+            .filter_map(|candidate| {
+                self.solver
+                    .solve(
+                        &candidate,
+                        self.config.balance,
+                        self.config.priority,
+                        self.config.allprior,
+                    )
+                    .map(|sol| (candidate, sol))
+            })
+            .collect();
+        results.sort_by(|(left_hubs, left), (right_hubs, right)| {
+            left.total_distance
+                .cmp(&right.total_distance)
+                .then_with(|| left_hubs.cmp(right_hubs))
+        });
+        results
+    }
+
+    /// The paper stops a search after a set number of consecutive iterations without improvement.
+    fn is_stale_limit_reached(&self, stale_iterations: usize) -> bool {
+        self.config
+            .max_stale_iterations
+            .is_some_and(|limit| stale_iterations >= limit)
+    }
+
     // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
     #[allow(clippy::cast_possible_truncation)]
     pub fn execute<F>(&self, mut on_progress: F) -> Result<OptimizationOutput, OptimizeError>
@@ -233,6 +269,7 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
 
         let mut iterations_log = Vec::new();
         let mut num_improvements = 0;
+        let mut stale_iterations: usize = 0;
 
         for r in 1..=self.config.max_iterations {
             let iter_start = Instant::now();
@@ -259,27 +296,7 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
                     visited.insert(s);
                 }
 
-                // Rayon parallel evaluation across cores
-                let results: Vec<(Vec<StationIndex>, DistrictingSolution)> = neighbors
-                    .into_par_iter()
-                    .filter_map(|candidate| {
-                        self.solver
-                            .solve(
-                                &candidate,
-                                self.config.balance,
-                                self.config.priority,
-                                self.config.allprior,
-                            )
-                            .map(|sol| (candidate, sol))
-                    })
-                    .collect();
-
-                let mut results = results;
-                results.sort_by(|(left_hubs, left), (right_hubs, right)| {
-                    left.total_distance
-                        .cmp(&right.total_distance)
-                        .then_with(|| left_hubs.cmp(right_hubs))
-                });
+                let results = self.evaluate_candidates(neighbors);
 
                 for (cand_hubs, sol) in results {
                     if sol.total_distance < best_objective {
@@ -308,6 +325,15 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
             });
 
             on_progress(r, self.config.max_iterations, best_objective, iter_improved);
+
+            stale_iterations = if iter_improved {
+                0
+            } else {
+                stale_iterations + 1
+            };
+            if self.is_stale_limit_reached(stale_iterations) {
+                break;
+            }
         }
 
         let total_runtime_ms = start_time.elapsed().as_millis() as u64;

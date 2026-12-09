@@ -10,6 +10,9 @@ use good_lp::{
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// `HiGHS` option: a solve stops once incumbent and bound are within this relative gap.
+const HIGHS_OPTION_MIP_RELATIVE_GAP: &str = "mip_rel_gap";
+
 pub struct HighsAssignmentSolver<'a> {
     stations: &'a [Station],
     distances: &'a DistanceMatrix,
@@ -17,6 +20,7 @@ pub struct HighsAssignmentSolver<'a> {
     priority_buckets: &'a PriorityBuckets,
     dmax: Meters,
     time_limit_seconds: Option<f64>,
+    mip_gap: Option<f64>,
     time_limited_solves: AtomicUsize,
 }
 
@@ -26,6 +30,7 @@ impl std::fmt::Debug for HighsAssignmentSolver<'_> {
             .field("num_stations", &self.stations.len())
             .field("dmax", &self.dmax)
             .field("time_limit_seconds", &self.time_limit_seconds)
+            .field("mip_gap", &self.mip_gap)
             .field(
                 "time_limited_solves",
                 &self.time_limited_solves.load(Ordering::Relaxed),
@@ -50,6 +55,7 @@ impl<'a> HighsAssignmentSolver<'a> {
             priority_buckets,
             dmax,
             time_limit_seconds: None,
+            mip_gap: None,
             time_limited_solves: AtomicUsize::new(0),
         }
     }
@@ -57,6 +63,13 @@ impl<'a> HighsAssignmentSolver<'a> {
     #[must_use]
     pub fn with_time_limit(mut self, seconds: Option<f64>) -> Self {
         self.time_limit_seconds = seconds;
+        self
+    }
+
+    /// Relative gap between incumbent and bound at which a solve stops; the paper stops at 0.02.
+    #[must_use]
+    pub fn with_mip_gap(mut self, mip_gap: Option<f64>) -> Self {
+        self.mip_gap = mip_gap;
         self
     }
 }
@@ -119,6 +132,9 @@ impl AssignmentSolverPort for HighsAssignmentSolver<'_> {
         let mut model = vars.minimise(obj_expr).using(default_solver);
         if let Some(seconds) = self.time_limit_seconds {
             model = model.with_time_limit(seconds);
+        }
+        if let Some(gap) = self.mip_gap {
+            model = model.set_option(HIGHS_OPTION_MIP_RELATIVE_GAP, gap);
         }
 
         // Constraint 0: each hub is a member of its own zone (x_hub,hub == 1)

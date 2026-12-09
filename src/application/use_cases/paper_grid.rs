@@ -11,11 +11,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const PAPER_GRID_SEED: u64 = 42;
-pub const PAPER_GRID_ITERATIONS: usize = 20;
+pub const PAPER_GRID_ITERATIONS: usize = 300;
+/// The paper stops a search after a quarter of its iterations pass without improvement.
+pub const PAPER_GRID_STALE_ITERATION_LIMIT: usize = PAPER_GRID_ITERATIONS / 4;
 pub const PAPER_GRID_NEIGHBORHOOD_SIZE: usize = 3;
 pub const PAPER_GRID_NEIGHBORHOOD_STRUCTURE: [usize; 3] = [1, 2, 3];
-pub const PAPER_GRID_SOLVER_TIME_LIMIT_SECONDS: f64 = 10.0;
-pub const PAPER_GRID_WALL_CLOCK_CAP_SECONDS: u64 = 1200;
+pub const PAPER_GRID_SOLVER_TIME_LIMIT_SECONDS: f64 = 10_000.0;
+/// The paper stops an assignment model at a 2 % gap between incumbent and bound.
+pub const PAPER_GRID_SOLVER_MIP_GAP: f64 = 0.02;
+pub const PAPER_GRID_WALL_CLOCK_CAP_SECONDS: u64 = 14_400;
 pub const PAPER_GRID_INSTANCE_PATHS: [&str; 3] =
     ["data/PT_V1.dat", "data/PT_V2.dat", "data/Ins_PT_452_15.dat"];
 pub const PAPER_GRID_BALANCE_VALUES: [f64; 2] = [0.2, 0.5];
@@ -62,12 +66,36 @@ pub struct PaperGridRow {
     /// Assignment models that stopped at the solver time limit; absent in reports written before it was counted.
     #[serde(default)]
     pub time_limited_solves: Option<usize>,
+    /// Relative gap at which an assignment model stopped; absent in reports written before it was set.
+    #[serde(default)]
+    pub solver_mip_gap: Option<f64>,
+    /// Consecutive iterations without improvement after which the cell stops; absent when it runs them all.
+    #[serde(default)]
+    pub stale_iteration_limit: Option<usize>,
+    /// Iterations the cell ran before it stopped; absent in reports written before it was counted.
+    #[serde(default)]
+    pub iterations_run: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaperGridResults {
     pub rows: Vec<PaperGridRow>,
     pub quick_row: PaperGridRow,
+}
+
+/// When `HiGHS` stops one assignment model: at the relative gap or at the time limit, whichever comes first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaperGridSolverLimits {
+    pub time_limit_seconds: f64,
+    pub mip_gap: f64,
+}
+
+impl PaperGridSolverLimits {
+    /// The limits the paper states: a 2 % gap or 10,000 s.
+    pub const PAPER: Self = Self {
+        time_limit_seconds: PAPER_GRID_SOLVER_TIME_LIMIT_SECONDS,
+        mip_gap: PAPER_GRID_SOLVER_MIP_GAP,
+    };
 }
 
 #[derive(Debug, Clone)]
@@ -77,13 +105,15 @@ pub struct PaperGridConfig {
     pub balance_values: Vec<f64>,
     pub priority_values: Vec<i32>,
     pub iterations: usize,
-    pub solver_time_limit_seconds: f64,
+    /// Consecutive iterations without improvement after which a cell stops; `None` runs them all.
+    pub max_stale_iterations: Option<usize>,
+    pub solver_limits: PaperGridSolverLimits,
     pub wall_clock_cap: Duration,
     pub quick_instance_path: PathBuf,
 }
 
 impl PaperGridConfig {
-    pub fn paper_profile(solver_time_limit_seconds: f64, wall_clock_cap: Duration) -> Self {
+    pub fn paper_profile(solver_limits: PaperGridSolverLimits, wall_clock_cap: Duration) -> Self {
         Self {
             instance_paths: PAPER_GRID_INSTANCE_PATHS
                 .iter()
@@ -92,17 +122,18 @@ impl PaperGridConfig {
             balance_values: PAPER_GRID_BALANCE_VALUES.to_vec(),
             priority_values: PAPER_GRID_PRIORITY_VALUES.to_vec(),
             iterations: PAPER_GRID_ITERATIONS,
-            solver_time_limit_seconds,
+            max_stale_iterations: Some(PAPER_GRID_STALE_ITERATION_LIMIT),
+            solver_limits,
             wall_clock_cap,
             quick_instance_path: PathBuf::from(QUICK_CELL_INSTANCE_PATH),
         }
     }
 
     #[must_use]
-    pub fn quick_profile(solver_time_limit_seconds: f64) -> Self {
+    pub fn quick_profile(solver_limits: PaperGridSolverLimits) -> Self {
         Self {
             instance_paths: Vec::new(),
-            ..Self::paper_profile(solver_time_limit_seconds, Duration::MAX)
+            ..Self::paper_profile(solver_limits, Duration::MAX)
         }
     }
 }
@@ -147,7 +178,7 @@ pub trait PaperGridEnvironmentPort: std::fmt::Debug {
     fn with_instance(
         &self,
         instance_path: &Path,
-        solver_time_limit_seconds: f64,
+        solver_limits: PaperGridSolverLimits,
         visit: &mut dyn FnMut(&PaperGridInstanceView<'_>),
     ) -> Result<(), PaperGridError>;
 }
@@ -181,6 +212,7 @@ struct CellSetting {
     balance: f64,
     priority: i32,
     iterations: usize,
+    max_stale_iterations: Option<usize>,
 }
 
 impl<'a> PaperGridUseCase<'a> {
@@ -197,6 +229,14 @@ impl<'a> PaperGridUseCase<'a> {
     }
 
     pub fn execute(&self) -> Result<PaperGridResults, PaperGridError> {
+        self.execute_with_progress(&mut |_| {})
+    }
+
+    /// Same as `execute`, and hands over each grid row when its cell ends, so a run of hours can be followed.
+    pub fn execute_with_progress(
+        &self,
+        on_row: &mut dyn FnMut(&PaperGridRow),
+    ) -> Result<PaperGridResults, PaperGridError> {
         let grid_started_at = Instant::now();
         let mut rows = Vec::new();
 
@@ -204,11 +244,13 @@ impl<'a> PaperGridUseCase<'a> {
             let settings = self.grid_settings();
             self.environment.with_instance(
                 instance_path,
-                self.config.solver_time_limit_seconds,
+                self.config.solver_limits,
                 &mut |view| {
                     for setting in &settings {
                         let is_cap_passed = grid_started_at.elapsed() >= self.config.wall_clock_cap;
-                        rows.push(self.measure_cell(view, instance_path, *setting, is_cap_passed));
+                        let row = self.measure_cell(view, instance_path, *setting, is_cap_passed);
+                        on_row(&row);
+                        rows.push(row);
                     }
                 },
             )?;
@@ -220,10 +262,11 @@ impl<'a> PaperGridUseCase<'a> {
             balance: QUICK_CELL_BALANCE,
             priority: QUICK_CELL_PRIORITY,
             iterations: QUICK_CELL_ITERATIONS,
+            max_stale_iterations: None,
         };
         self.environment.with_instance(
             &self.config.quick_instance_path,
-            self.config.solver_time_limit_seconds,
+            self.config.solver_limits,
             &mut |view| {
                 quick_rows.push(self.measure_cell(
                     view,
@@ -251,6 +294,7 @@ impl<'a> PaperGridUseCase<'a> {
                     balance,
                     priority,
                     iterations: self.config.iterations,
+                    max_stale_iterations: self.config.max_stale_iterations,
                 });
             }
         }
@@ -298,6 +342,7 @@ impl<'a> PaperGridUseCase<'a> {
             view.solver,
             OptimizationConfig {
                 max_iterations: setting.iterations,
+                max_stale_iterations: setting.max_stale_iterations,
                 neighborhood_structure: PAPER_GRID_NEIGHBORHOOD_STRUCTURE.to_vec(),
                 neighborhood_size: PAPER_GRID_NEIGHBORHOOD_SIZE,
                 balance: setting.balance,
@@ -325,7 +370,7 @@ impl<'a> PaperGridUseCase<'a> {
             seed: PAPER_GRID_SEED,
             iterations_requested: setting.iterations,
             neighborhood_size: PAPER_GRID_NEIGHBORHOOD_SIZE,
-            solver_time_limit_seconds: self.config.solver_time_limit_seconds,
+            solver_time_limit_seconds: self.config.solver_limits.time_limit_seconds,
             status: PaperGridStatus::Solved,
             no_solution_within_cap: false,
             is_feasible: None,
@@ -338,6 +383,9 @@ impl<'a> PaperGridUseCase<'a> {
             num_improvements: None,
             runtime_ms: None,
             time_limited_solves: None,
+            solver_mip_gap: Some(self.config.solver_limits.mip_gap),
+            stale_iteration_limit: setting.max_stale_iterations,
+            iterations_run: None,
         }
     }
 
@@ -368,6 +416,7 @@ impl<'a> PaperGridUseCase<'a> {
         row.num_improvements = Some(output.num_improvements);
         row.runtime_ms = Some(output.runtime_ms);
         row.time_limited_solves = Some(output.time_limited_solves);
+        row.iterations_run = Some(output.iterations.len());
     }
 }
 

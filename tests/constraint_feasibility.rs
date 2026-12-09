@@ -1,6 +1,6 @@
 use bss_optimizer::application::ports::{AssignmentSolverPort, SpatialClustererPort};
 use bss_optimizer::application::use_cases::{
-    OptimizationConfig, OptimizeDistrictingUseCase, OptimizeError,
+    OptimizationConfig, OptimizationOutput, OptimizeDistrictingUseCase, OptimizeError,
 };
 use bss_optimizer::domain::{
     find_constraint_violations, ConstraintCheckInput, ConstraintKind, ConstraintViolation,
@@ -19,6 +19,10 @@ const SMALL_INSTANCE_PATH: &str = "data/PT_V1.dat";
 const GEODATA_PATH: &str = "data/geodata.txt";
 const SEED: u64 = 42;
 const IMPOSSIBLE_BALANCE: f64 = -1.0;
+const LOOSE_BALANCE: f64 = 0.5;
+const PAPER_MIP_GAP: f64 = 0.02;
+const STALE_SEARCH_ITERATION_CEILING: usize = 60;
+const UNLIMITED_SEARCH_ITERATIONS: usize = 3;
 
 fn load_small_instance() -> ParsedInstance {
     load_instance_from_files(Path::new(SMALL_INSTANCE_PATH), Path::new(GEODATA_PATH))
@@ -79,6 +83,7 @@ fn solver_output_at_instance_defaults_has_no_violations() {
         BalancedKMeansClusterer.partition(&instance.stations, instance.num_clusters, SEED);
     let config = OptimizationConfig {
         max_iterations: 1,
+        max_stale_iterations: None,
         neighborhood_structure: vec![1],
         neighborhood_size: 1,
         balance: DEFAULT_BALANCE,
@@ -203,6 +208,7 @@ fn run_optimizer_with(
         solver,
         OptimizationConfig {
             max_iterations: iterations,
+            max_stale_iterations: None,
             neighborhood_structure: vec![1],
             neighborhood_size: HUB_ZONE_NEIGHBORHOOD_SIZE,
             balance,
@@ -343,6 +349,7 @@ fn impossible_setting_returns_error_naming_alpha_beta_and_k() {
         BalancedKMeansClusterer.partition(&instance.stations, instance.num_clusters, SEED);
     let config = OptimizationConfig {
         max_iterations: 1,
+        max_stale_iterations: None,
         neighborhood_structure: vec![1],
         neighborhood_size: 1,
         balance: IMPOSSIBLE_BALANCE,
@@ -546,4 +553,108 @@ fn nan_alpha_counts_as_violated() {
     assert!(violations
         .iter()
         .any(|v| v.district_index == 0 && v.constraint == ConstraintKind::Balance));
+}
+
+fn build_solver(instance: &ParsedInstance) -> HighsAssignmentSolver<'_> {
+    HighsAssignmentSolver::new(
+        &instance.stations,
+        &instance.distances,
+        &instance.reachability,
+        &instance.priority_buckets,
+        instance.dmax,
+    )
+}
+
+fn run_single_candidate_search(
+    instance: &ParsedInstance,
+    max_iterations: usize,
+    max_stale_iterations: Option<usize>,
+) -> OptimizationOutput {
+    let solver = build_solver(instance);
+    let partitions =
+        BalancedKMeansClusterer.partition(&instance.stations, instance.num_clusters, SEED);
+    OptimizeDistrictingUseCase::new(
+        &instance.stations,
+        &instance.distances,
+        &instance.reachability,
+        instance.dmax,
+        &partitions,
+        &solver as &dyn AssignmentSolverPort,
+        OptimizationConfig {
+            max_iterations,
+            max_stale_iterations,
+            neighborhood_structure: vec![1],
+            neighborhood_size: 1,
+            balance: LOOSE_BALANCE,
+            priority: DEFAULT_PRIORITY,
+            allprior: false,
+            seed: SEED,
+        },
+    )
+    .execute(|_, _, _, _| {})
+    .expect("small instance has a feasible start at 0.5 / 5")
+}
+
+#[test]
+fn search_with_a_stale_limit_of_one_ends_on_its_first_iteration_without_improvement() {
+    let instance = load_small_instance();
+    let output = run_single_candidate_search(&instance, STALE_SEARCH_ITERATION_CEILING, Some(1));
+
+    let (last, earlier) = output
+        .iterations
+        .split_last()
+        .expect("at least one iteration runs");
+    assert!(
+        !last.improved,
+        "the run must end on an iteration without improvement"
+    );
+    assert!(
+        earlier.iter().all(|log| log.improved),
+        "an earlier iteration without improvement should have ended the run"
+    );
+    assert!(
+        output.iterations.len() < STALE_SEARCH_ITERATION_CEILING,
+        "ran all {} iterations",
+        output.iterations.len()
+    );
+}
+
+#[test]
+fn search_without_a_stale_limit_runs_every_iteration() {
+    let instance = load_small_instance();
+    let output = run_single_candidate_search(&instance, UNLIMITED_SEARCH_ITERATIONS, None);
+
+    assert_eq!(output.iterations.len(), UNLIMITED_SEARCH_ITERATIONS);
+}
+
+#[test]
+fn solve_stopped_at_a_relative_gap_is_feasible_and_within_that_gap_of_the_full_solve() {
+    let instance = load_small_instance();
+    let hubs = run_single_candidate_search(&instance, 1, None)
+        .solution
+        .hubs;
+    let full_solve = build_solver(&instance)
+        .solve(&hubs, LOOSE_BALANCE, DEFAULT_PRIORITY, false)
+        .expect("these hubs came from a feasible solution");
+    let gap_solve = build_solver(&instance)
+        .with_mip_gap(Some(PAPER_MIP_GAP))
+        .solve(&hubs, LOOSE_BALANCE, DEFAULT_PRIORITY, false)
+        .expect("a gap only stops the solve earlier, it cannot make it infeasible");
+
+    // HiGHS measures the gap against the incumbent, so the incumbent is at most optimum / (1 - gap).
+    let largest_allowed = f64::from(full_solve.total_distance.0) / (1.0 - PAPER_MIP_GAP);
+    assert!(
+        f64::from(gap_solve.total_distance.0) <= largest_allowed,
+        "{} m is more than {PAPER_MIP_GAP} above {} m",
+        gap_solve.total_distance.0,
+        full_solve.total_distance.0
+    );
+    let violations = check(
+        &gap_solve,
+        &instance,
+        LOOSE_BALANCE,
+        DEFAULT_PRIORITY,
+        false,
+    );
+    assert!(violations.is_empty(), "violations: {violations:?}");
 }

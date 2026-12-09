@@ -8,16 +8,24 @@ This code reimplements the districting method of Cabrera-Guerrero et al. (2022, 
 It is not a line-by-line port. This ADR lists what the paper describes and the code does not do, and what the code does
 differently, each with its reason. The benchmark protocol is ADR 0001.
 
+## Follows the paper
+
+### Stop rule of the search
+The search stops when the iteration counter reaches N or after a set number of consecutive iterations without improvement
+(`--max-stale-iterations`). The paper uses N/4. `paper-grid` applies it: at most 300 iterations, 75 without improvement.
+`run` applies it only when the flag is given. The first version of this code stopped only at N.
+
+### Stop rule of each assignment model
+An assignment model stops at a relative gap between its best solution and its bound (`--solver-mip-gap`) or at a time limit
+(`--solver-time-limit`), whichever comes first. The paper uses a gap of 2 % and 10,000 s, and `paper-grid` uses the same values.
+`run` sets neither unless the flags are given, so HiGHS then runs to its own default gap. The first version of the stored grid
+used a 10 s limit and no gap; ADR 0001 records why that changed.
+
 ## Not implemented
 
 ### Allocation limited to neighbouring grid cells
 The paper lets a station be assigned only to a hub in its own grid cell or in a neighbouring cell. The code
 has no such allocation step. Reason: not built; the clustering adapters restrict the hub swaps instead (see below), which is a different restriction. A paper mode with neighbour cells is tracked in Linear PER-120.
-
-### Stop after N/4 iterations without improvement
-The paper stops the search when the iteration counter reaches N or after N/4 consecutive iterations without improvement.
-The code stops only at N. Reason: not built; with a fixed iteration count every row of the stored grid runs the same number of iterations.
-Tracked in Linear PER-120.
 
 ## Differs
 
@@ -51,9 +59,11 @@ The assignment model and the checker require each hub to be a member of its own 
 All three instance files set `restrc_allprior` to 0, so beta is applied to priority tier 1 only and the stored results are not checked against beta on tiers 2 to 4. The paper states beta for every tier. The code can apply it to all four tiers (`--allprior true`); no stored row does.
 
 ### Solver and limits
-HiGHS with a 10 s limit per assignment model replaces Gurobi 7.5 with a 10,000 s limit; iterations are 20 where the paper used
-300 and 600; one seed (42). Hardware differs. These make the stored grid not comparable with the paper's runtimes, and no
-speedup or quality ratio is claimed. Where a model hits the limit its objective is not proven optimal for that candidate. The stored file counts these solves per row: 98 and 119 on the 452-station instance at alpha 0.2, none elsewhere. Those two rows depend on machine speed and load and may not reproduce.
+HiGHS replaces Gurobi 7.5. The stop rules of the search and of each assignment model are those of the paper (see Follows the
+paper). The stored grid runs at most 300 iterations per cell, the lower of the two counts of the paper (300 and 600), with one
+seed (42). Hardware differs, and the paper prints no per-experiment objective or runtime, so no speedup or quality ratio is
+claimed. Under the gap the objective of a candidate is within 2 % of its optimum, not proven optimal. The stored file counts
+per row the solves stopped at the time limit: none in the measurement of 2026-12-09.
 
 ### No feasible start
 The initial search tries 2,000 hub sets and returns a typed error naming alpha, beta, K and the attempts. In the stored grid
@@ -68,4 +78,4 @@ The paper prints its objective as the largest pairwise distance inside a zone, b
 ## Consequences
 
 - Stored results describe this implementation, not the paper's algorithm.
-- Closing the first two items is a feature (Linear PER-120), not a documentation fix.
+- The item under Not implemented is a feature (Linear PER-120), not a documentation fix.

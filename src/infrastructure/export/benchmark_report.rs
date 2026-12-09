@@ -1,7 +1,7 @@
 use crate::application::ports::AssignmentSolverPort;
 use crate::application::use_cases::paper_grid::{
     PaperGridEnvironmentPort, PaperGridError, PaperGridInstanceView, PaperGridResults,
-    PaperGridRow, PaperGridStatus,
+    PaperGridRow, PaperGridSolverLimits, PaperGridStatus,
 };
 use crate::infrastructure::data_loader::load_instance_from_files;
 use crate::infrastructure::solver::HighsAssignmentSolver;
@@ -133,7 +133,7 @@ fn io_error(path: &Path, error: &std::io::Error) -> BenchmarkReportError {
     }
 }
 
-/// Run before the grid starts so a refused path never costs a twenty-minute run.
+/// Run before the grid starts so a refused path never costs a full grid run.
 pub fn ensure_out_path_is_writable(path: &Path) -> Result<(), BenchmarkReportError> {
     if path.exists() {
         let existing = std::fs::read_to_string(path).map_err(|error| io_error(path, &error))?;
@@ -226,7 +226,7 @@ pub fn render_markdown_table(report: &PaperGridReport) -> String {
     let mut text = String::new();
     let _ = writeln!(
         text,
-        "Measured {} on {} {} ({cpu}, {} cores) with {} and bss-optimizer {}. Seed {}, {} iterations per cell, neighbourhood size {}, {} s solver limit per assignment model, {} s wall-clock cap for the grid, checked before each cell starts, so a cell that starts before the cap runs to its end. Hardware differs from the paper's, so no speedup ratio is claimed.",
+        "Measured {} on {} {} ({cpu}, {} cores) with {} and bss-optimizer {}. Seed {}, at most {} iterations per cell, stopping after {} consecutive iterations without improvement, neighbourhood size {}. An assignment model stops at a relative gap of {} or after {} s. {} s wall-clock cap for the grid, checked before each cell starts, so a cell that starts before the cap runs to its end. Hardware differs from the paper's, so no speedup ratio is claimed.",
         report.recorded_on,
         report.machine.os,
         report.machine.cpu_architecture,
@@ -235,17 +235,19 @@ pub fn render_markdown_table(report: &PaperGridReport) -> String {
         report.crate_version,
         parameters.seed,
         parameters.iterations_requested,
+        format_optional(parameters.stale_iteration_limit),
         parameters.neighborhood_size,
+        format_optional(parameters.solver_mip_gap),
         parameters.solver_time_limit_seconds,
         report.wall_clock_cap_seconds,
     );
     text.push('\n');
-    text.push_str("| Instance | Stations | K | alpha | beta | Status | Feasible | Violations | Initial (m) | Best (m) | Runtime (ms) | Time-limited solves |\n");
-    text.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    text.push_str("| Instance | Stations | K | alpha | beta | Status | Feasible | Violations | Initial (m) | Best (m) | Iterations run | Runtime (ms) | Time-limited solves |\n");
+    text.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     for row in &report.rows {
         let _ = writeln!(
             text,
-            "| {} | {} | {} | {:.1} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {:.1} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             row.instance_file,
             row.stations,
             row.num_clusters,
@@ -256,6 +258,7 @@ pub fn render_markdown_table(report: &PaperGridReport) -> String {
             format_optional(row.violation_count),
             format_optional(row.initial_objective_m),
             format_optional(row.best_objective_m),
+            format_optional(row.iterations_run),
             format_optional(row.runtime_ms),
             format_optional(row.time_limited_solves),
         );
@@ -323,7 +326,7 @@ impl PaperGridEnvironmentPort for HighsPaperGridEnvironment {
     fn with_instance(
         &self,
         instance_path: &Path,
-        solver_time_limit_seconds: f64,
+        solver_limits: PaperGridSolverLimits,
         visit: &mut dyn FnMut(&PaperGridInstanceView<'_>),
     ) -> Result<(), PaperGridError> {
         let instance =
@@ -340,7 +343,8 @@ impl PaperGridEnvironmentPort for HighsPaperGridEnvironment {
             &instance.priority_buckets,
             instance.dmax,
         )
-        .with_time_limit(Some(solver_time_limit_seconds));
+        .with_time_limit(Some(solver_limits.time_limit_seconds))
+        .with_mip_gap(Some(solver_limits.mip_gap));
         let solver_port: &dyn AssignmentSolverPort = &solver;
         visit(&PaperGridInstanceView {
             stations: &instance.stations,

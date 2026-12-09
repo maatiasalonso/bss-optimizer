@@ -1,7 +1,8 @@
 use bss_optimizer::application::ports::{AssignmentSolverPort, SpatialClustererPort};
 use bss_optimizer::application::use_cases::{
     OptimizationConfig, OptimizeDistrictingUseCase, PaperGridConfig, PaperGridEnvironmentPort,
-    PaperGridError, PaperGridInstanceView, PaperGridStatus, PaperGridUseCase,
+    PaperGridError, PaperGridInstanceView, PaperGridSolverLimits, PaperGridStatus,
+    PaperGridUseCase,
 };
 use bss_optimizer::domain::{
     find_constraint_violations, ConstraintCheckInput, DistrictingSolution, StationIndex,
@@ -19,7 +20,10 @@ use std::time::{Duration, Instant};
 const COMMITTED_REPORT_PATH: &str = "benchmarks/paper-grid.json";
 const GEODATA_PATH: &str = "data/geodata.txt";
 const QUICK_RUNTIME_BOUND_SECONDS: u64 = 60;
-const SOLVER_TIME_LIMIT_SECONDS: f64 = 10.0;
+const SHORT_SOLVER_LIMITS: PaperGridSolverLimits = PaperGridSolverLimits {
+    time_limit_seconds: 1.0,
+    mip_gap: 0.02,
+};
 const EXPECTED_GRID_ROW_COUNT: usize = 12;
 const EXPECTED_INSTANCES: [&str; 3] =
     ["data/PT_V1.dat", "data/PT_V2.dat", "data/Ins_PT_452_15.dat"];
@@ -50,7 +54,7 @@ fn run_quick_profile() -> PaperGridReport {
     let results = PaperGridUseCase::new(
         &environment,
         &BalancedKMeansClusterer,
-        PaperGridConfig::quick_profile(SOLVER_TIME_LIMIT_SECONDS),
+        PaperGridConfig::quick_profile(PaperGridSolverLimits::PAPER),
     )
     .execute()
     .expect("quick profile must run");
@@ -75,7 +79,8 @@ fn quick_profile_feasibility_equals_checker_verdict() {
         &instance.priority_buckets,
         instance.dmax,
     )
-    .with_time_limit(Some(row.solver_time_limit_seconds));
+    .with_time_limit(Some(row.solver_time_limit_seconds))
+    .with_mip_gap(row.solver_mip_gap);
     let partitions =
         BalancedKMeansClusterer.partition(&instance.stations, instance.num_clusters, row.seed);
     let output = OptimizeDistrictingUseCase::new(
@@ -87,6 +92,7 @@ fn quick_profile_feasibility_equals_checker_verdict() {
         &solver,
         OptimizationConfig {
             max_iterations: row.iterations_requested,
+            max_stale_iterations: row.stale_iteration_limit,
             neighborhood_structure: vec![1, 2, 3],
             neighborhood_size: row.neighborhood_size,
             balance: row.balance_alpha,
@@ -312,7 +318,7 @@ impl PaperGridEnvironmentPort for NeverSolvesEnvironment {
     fn with_instance(
         &self,
         instance_path: &Path,
-        _solver_time_limit_seconds: f64,
+        _solver_limits: PaperGridSolverLimits,
         visit: &mut dyn FnMut(&PaperGridInstanceView<'_>),
     ) -> Result<(), PaperGridError> {
         let instance = load_instance_from_files(instance_path, GEODATA_PATH).map_err(|error| {
@@ -336,7 +342,7 @@ impl PaperGridEnvironmentPort for NeverSolvesEnvironment {
 
 #[test]
 fn setting_without_a_solution_is_a_row_that_says_so() {
-    let mut config = PaperGridConfig::paper_profile(1.0, Duration::from_secs(3600));
+    let mut config = PaperGridConfig::paper_profile(SHORT_SOLVER_LIMITS, Duration::from_secs(3600));
     config.instance_paths = vec![PathBuf::from("data/PT_V1.dat")];
     let results = PaperGridUseCase::new(&NeverSolvesEnvironment, &BalancedKMeansClusterer, config)
         .execute()
@@ -353,7 +359,7 @@ fn setting_without_a_solution_is_a_row_that_says_so() {
 
 #[test]
 fn cells_after_the_wall_clock_cap_are_recorded_as_not_run() {
-    let mut config = PaperGridConfig::paper_profile(1.0, Duration::ZERO);
+    let mut config = PaperGridConfig::paper_profile(SHORT_SOLVER_LIMITS, Duration::ZERO);
     config.instance_paths = vec![PathBuf::from("data/PT_V1.dat")];
     let results = PaperGridUseCase::new(&NeverSolvesEnvironment, &BalancedKMeansClusterer, config)
         .execute()
@@ -364,4 +370,32 @@ fn cells_after_the_wall_clock_cap_are_recorded_as_not_run() {
         .rows
         .iter()
         .all(|row| row.status == PaperGridStatus::NotRunWallClockCap));
+}
+
+#[test]
+fn paper_profile_follows_the_stop_rule_of_the_paper() {
+    let config = PaperGridConfig::paper_profile(PaperGridSolverLimits::PAPER, Duration::MAX);
+
+    assert_eq!(config.iterations, 300);
+    assert_eq!(config.max_stale_iterations, Some(75));
+    assert_eq!(
+        config.solver_limits,
+        PaperGridSolverLimits {
+            time_limit_seconds: 10_000.0,
+            mip_gap: 0.02,
+        }
+    );
+}
+
+#[test]
+fn quick_row_records_the_stop_rule_it_ran_under() {
+    let report = run_quick_profile();
+    let row = &report.quick_row;
+
+    assert_eq!(
+        row.solver_mip_gap,
+        Some(PaperGridSolverLimits::PAPER.mip_gap)
+    );
+    assert_eq!(row.stale_iteration_limit, None);
+    assert_eq!(row.iterations_run, Some(1));
 }

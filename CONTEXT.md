@@ -16,5 +16,7 @@ Terms used in the code, the instance files and the documentation. The model is t
 | Net flow | `NetFlow` | A station's inflow minus outflow of bikes. |
 | Step size | k in {1, 2, 3} | The number of hubs replaced at once when a neighbouring hub set is generated. |
 | Neighbourhood size | s, `--neighborhood-size` | The number of candidate hub sets generated for each step size. |
+| Stale-iteration limit | `--max-stale-iterations`, `stale_iteration_limit` | The number of consecutive iterations without improvement after which a search stops. The paper uses a quarter of its iterations; `paper-grid` uses 75. |
+| Solver gap | `--solver-mip-gap`, `solver_mip_gap` | The relative distance between the best solution of an assignment model and its bound at which HiGHS stops that model. The paper and `paper-grid` use 0.02. |
 | Benchmark cell | row in `benchmarks/paper-grid.json` | One instance at one (alpha, beta) setting in the `paper-grid` report. |
 | Grid cell (paper) | not in code | A cell of the spatial grid the paper lays over the city to limit which hubs a station may be assigned to. Not implemented here; see ADR 0002. |
