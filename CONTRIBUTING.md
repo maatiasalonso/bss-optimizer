@@ -1,26 +1,42 @@
 # Contributing to BSS Districting Optimizer
 
-Thank you for your interest in contributing to **BSS Districting Optimizer**! This project is an open-source, State-of-the-Art (SOTA) logistics and districting optimization engine for bike-sharing networks, written in pure Rust with Clean Architecture.
+Contributions are welcome. **BSS Districting Optimizer** is an open-source districting and hub-location tool for bike-sharing networks, written in Rust with a hexagonal architecture. It does not do routing or rebalancing. Terms are defined in [CONTEXT.md](CONTEXT.md).
 
-Whether you are fixing a bug, adding a new heuristic/metaheuristic, enhancing spatial clustering, or expanding documentation, we welcome your contributions.
+Whether you are fixing a bug, adding a heuristic, improving spatial clustering, or expanding documentation, send a pull request.
 
 ---
 
 ## 1. Development Principles & Code Standards
 
-To keep the codebase maintainable, highly concurrent, and production-grade, all contributions must respect our core engineering standards:
+All contributions must respect these engineering standards:
 
 1. **Clean / Hexagonal Architecture**:
    - Keep business logic in `domain/` completely isolated from external dependencies.
    - Use `application/ports/` to decouple use cases from specific algorithms, solvers, and databases.
    - New solvers or clusterers must be implemented as infrastructure adapters.
 2. **Strict Compiler Governance**:
-   - `unsafe_code = "forbid"` is non-negotiable. 100% memory safety.
-   - Zero dead code or unhandled warnings allowed (`unused_variables = "deny"`).
-   - All code must pass `cargo clippy` and `cargo test`.
+   - `unsafe_code = "forbid"` is non-negotiable.
+   - No dead code or unhandled warnings. The lint tables in `Cargo.toml`, which are the source of truth:
+     ```toml
+     [lints.rust]
+     unsafe_code = "forbid"
+     missing_debug_implementations = "warn"
+     unused_variables = "deny"
+     dead_code = "deny"
+     unreachable_code = "deny"
+     unused_must_use = "deny"
+
+     [lints.clippy]
+     correctness = "deny"
+     suspicious = "warn"
+     complexity = "warn"
+     perf = "warn"
+     style = "warn"
+     ```
+   - All code must pass `cargo clippy -- -D warnings` and `cargo test`.
 3. **Mechanical Sympathy & Sparsity**:
    - Avoid dense matrix allocations in inner search loops.
-   - Use sparse lookups (`ReachabilityMap`, `PriorityBuckets`) to keep solver evaluations in the microsecond range.
+   - Use sparse lookups (`ReachabilityMap`, `PriorityBuckets`) so the model only contains reachable pairs.
 4. **Open-Source Solver Policy**:
    - We use the open-source **HiGHS** solver (via `good_lp`). Contributions must not introduce mandatory dependencies on proprietary commercial solvers (such as Gurobi or CPLEX).
 
@@ -79,7 +95,7 @@ cargo test
    Push your branch to your fork and open a Pull Request with a clear description of:
    * What problem this solves.
    * How you tested it.
-   * Benchmark metrics (runtime, distance objective, memory impact).
+   * Measured runtime and objective if the change can affect them, taken from `paper-grid` (see section 5), with the machine named.
 
 ---
 
@@ -88,12 +104,31 @@ cargo test
 We are actively seeking contributions in the following areas:
 * **Interactive Web UI**: Lightweight visualizer using Leaflet or MapLibre to display district polygons and hub star-routes.
 * **Additional Metaheuristics**: Adaptive Large Neighborhood Search (ALNS), Simulated Annealing, or Tabu Search adapters.
-* **Vehicle Routing (VRP / TSP)**: Intra-district TSP van routing to compute actual rebalancing vehicle driving tours.
+* **Vehicle Routing (VRP / TSP)**: not in scope today. The tool stops at districts and hubs; routing would be a new capability and needs an issue first.
 * **Dynamic Time-of-Day Districting**: Modeling morning vs evening rush hour demand matrices.
 * **New Benchmark Datasets**: Incorporating public Citi Bike (NYC), Divvy (Chicago), or BiciMAD (Madrid) station data.
 
 ---
 
-## 5. Code of Conduct
+## 5. Keeping the numbers true
+
+Every number in the README comes from `benchmarks/paper-grid.json` or from the paper's tables, with its source named. A paper number that could not be extracted reads "not extracted".
+
+* **Owner**: the repository owner owns `benchmarks/paper-grid.json` and the gates (the CI checks and the branch protection on `master`). Contributors do not edit the stored file by hand.
+* **The single refresh command** (runs the whole grid, writes the report and rewrites the README table between the `paper-grid:start` and `paper-grid:end` markers):
+  ```bash
+  cargo build --release
+  ./target/release/bss-optimizer paper-grid --update-readme
+  ```
+  `paper-grid --from-file --update-readme` only re-renders the README from the stored file and runs no solver.
+* **When to run it**: after a change to the solver adapter (`src/infrastructure/solver/`), the optimize use case (`src/application/use_cases/optimize.rs`), the loader (`src/infrastructure/data_loader.rs`), an instance file in `data/`, the HiGHS version in `Cargo.lock`, or the crate version. The reasons are in [docs/adr/0001-benchmark-protocol.md](docs/adr/0001-benchmark-protocol.md).
+* **Health signal after merge**: the required check **Build, Test & Lint** on `master` and on every pull request. GitHub e-mails the owner when a run fails.
+* **When it is red**: `master` is fixed forward or reverted, in both cases by pull request. A gate is never disabled to get a change through.
+
+## 6. Issue tracking
+
+Issues live in the Linear workspace `personal-software-engineer`, team `PER`. Always pass `--workspace personal-software-engineer` to Linear commands.
+
+## 7. Code of Conduct
 
 We are committed to providing a welcoming, inclusive, and professional environment for everyone. Please be respectful, constructive, and collaborative in all discussions and pull requests.

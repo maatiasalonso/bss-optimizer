@@ -1,0 +1,18 @@
+# Glossary
+
+Terms used in the code, the instance files and the documentation. The model is that of Cabrera-Guerrero et al. (2022), *Mathematics* 10(22), 4175; see [ADR 0002](docs/adr/0002-deviations-from-the-paper.md) for where this code differs from it.
+
+| Term | Symbol or name in code | Meaning |
+|---|---|---|
+| Balance ratio | alpha, `balance`, `--balance` | Upper limit on how unbalanced a district's bike flow may be. For a district, the absolute difference between returns and pickups divided by their sum must not exceed alpha. Smaller alpha is stricter. |
+| Priority tolerance | beta, `priority`, `--priority` | Upper limit on how far a district's count of stations of a priority tier may be from the even share of that tier, which is the tier's total divided by K, rounded down. Smaller beta is stricter. |
+| District or zone | `District` | The set of stations assigned to one hub. Every station belongs to exactly one district. The number of districts is K. |
+| Hub or centre | hub, `StationIndex` of the centre | The station chosen to represent a district. The objective sums the distances from each station to its hub. |
+| Priority tier | `PriorityTier` (Tier1 to Tier4) | A criticality class given to each station in the instance file. By default beta applies to Tier 1 only; with `allprior` it applies to all four tiers. |
+| Connectivity | `acc` | A 0/1 flag per pair of stations in the instance file. In this code a pair is reachable when its distance is at most dmax and acc is 1. What acc encodes is open (Linear PER-111); see ADR 0002. |
+| dmax | `dmax` | The maximum distance, in metres, between a station and the hub it is assigned to. |
+| Net flow | `NetFlow` | A station's inflow minus outflow of bikes. |
+| Step size | k in {1, 2, 3} | The number of hubs replaced at once when a neighbouring hub set is generated. |
+| Neighbourhood size | s, `--neighborhood-size` | The number of candidate hub sets generated for each step size. |
+| Benchmark cell | row in `benchmarks/paper-grid.json` | One instance at one (alpha, beta) setting in the `paper-grid` report. |
+| Grid cell (paper) | not in code | A cell of the spatial grid the paper lays over the city to limit which hubs a station may be assigned to. Not implemented here; see ADR 0002. |

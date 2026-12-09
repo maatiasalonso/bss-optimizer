@@ -6,9 +6,9 @@ This document provides instructions, operational rules, and architectural invari
 
 ## 1. Project Mission & Identity
 
-`bss-optimizer` is a high-performance, State-of-the-Art (SOTA) Operations Research and Districting Engine written in **Rust**. It solves the districting, hub-location, and rebalancing problem for large-scale bicycle-sharing systems using real telemetry from **Mexico City ECOBICI (452 stations)**.
+`bss-optimizer` is an Operations Research tool written in **Rust**. It solves the districting and hub-location problem for bicycle-sharing systems on the instances of the paper below, including the **Mexico City ECOBICI** instance with 452 stations. It does not do routing or rebalancing. Terms are defined in `CONTEXT.md`.
 
-The project is a clean, modern re-architecture of the academic research presented by **Cabrera-Guerrero et al. (2022)** (*Mathematics* 10(22), 4175). It replaces a legacy 2017–2020 Julia/Gurobi implementation that took 40–120 minutes with a **< 1-second, zero-license (HiGHS), multithreaded (Rayon), memory-safe Rust engine**.
+The project reimplements the method of **Cabrera-Guerrero et al. (2022)** (*Mathematics* 10(22), 4175) with the open-source HiGHS solver and Rayon. It deviates from the paper in documented ways (`docs/adr/0002-deviations-from-the-paper.md`). Do not state speed or quality comparisons against the paper: the measured numbers and their limits are in `README.md` and `benchmarks/paper-grid.json`.
 
 ---
 
@@ -38,14 +38,19 @@ The following lints in `Cargo.toml` are strictly enforced by the compiler:
 [lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
-unreachable_code = "deny"
 unused_variables = "deny"
 dead_code = "deny"
+unreachable_code = "deny"
+unused_must_use = "deny"
 
 [lints.clippy]
-pedantic = "warn"
-all = "warn"
+correctness = "deny"
+suspicious = "warn"
+complexity = "warn"
+perf = "warn"
+style = "warn"
 ```
+CI also runs `cargo clippy -- -D warnings`.
 * **NEVER** use `unsafe` code under any circumstances.
 * **NEVER** leave dead code, unused imports, or unhandled compiler warnings.
 * Always run `cargo check` and `cargo test` before submitting changes.
@@ -94,6 +99,13 @@ cargo build --release
 # Run parametric fleet sweep across multiple K values
 ./target/release/bss-optimizer sweep -k 8,10,12,15,18 --iterations 20
 
+# Re-render the README table from the stored grid (no solver runs)
+cargo run --release -- paper-grid --from-file --update-readme
+
+# Re-measure the whole paper grid, overwrite benchmarks/paper-grid.json and
+# rewrite the README table. Slow; only the repository owner runs it (see CONTRIBUTING.md)
+./target/release/bss-optimizer paper-grid --update-readme
+
 # Run historical analytics & strategic hubs report
 ./target/release/bss-optimizer analyze
 
@@ -140,3 +152,13 @@ cargo build --release
 * **Do NOT commit** `districting.db` or individual `receipts/receipt_run_*.json` files. These are local runtime artifacts.
 * Keep commit messages conventional: `feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, `test: ...`.
 * Preserve all existing comments, docstrings, and architectural boundaries.
+
+---
+
+## 7. Linear
+
+Issues live in the Linear workspace `personal-software-engineer`, team `PER`. Always pass `--workspace personal-software-engineer` to Linear commands.
+
+## 8. Numbers in the docs
+* Every number in `README.md`, `ARCHITECTURE.md` and this file must be in `benchmarks/paper-grid.json` or in the paper's tables, with its source named. A paper number that was not extracted reads "not extracted".
+* Do not add speedup multipliers or superlatives. The README table between the `paper-grid:start` and `paper-grid:end` markers is written by `paper-grid --update-readme`, never by hand.
