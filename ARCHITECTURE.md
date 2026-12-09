@@ -151,3 +151,13 @@ The gates that fail when the documents drift from the code or from the stored fi
 
 * **JSON receipt (`receipts/receipt_run_XXXX.json`)**: run configuration, runtime and improvements.
 * **GeoJSON (`districts.geojson`)**: district convex hulls, station points with metadata (priority tier, capacity, flow) and lines from each hub to its stations, for [geojson.io](https://geojson.io) or GIS tools.
+
+---
+
+## 8. Known limits of the inputs
+
+These are accepted today and no check rejects them.
+
+* **Alpha above 1**: `--balance` takes any finite value of at least 0. At 1 or above the balance constraint can never bind, so such a run is reported as feasible for alpha whatever the flows are.
+* **Unknown content in an instance file**: the loader reads the fields it knows. A key it does not know, or a row after the declared size of a matrix, is ignored and not reported.
+* **Library callers**: `OptimizeDistrictingUseCase` panics when a clusterer returns an empty partition and when the neighbourhood structure is empty. The CLI passes neither, so no command reaches these panics; code that calls the use case directly must not pass them.
