@@ -1,3 +1,4 @@
+use super::cells::CellNeighborhood;
 use super::district::DistrictingSolution;
 use super::spatial::ReachabilityMap;
 use super::station::Station;
@@ -24,6 +25,8 @@ pub struct ConstraintCheckInput<'a> {
     pub priority_tolerance: i32,
     pub num_clusters: usize,
     pub all_priorities: bool,
+    /// Grid cells of the paper; `None` when the neighbour-cell rule is not in force.
+    pub cell_neighborhood: Option<&'a CellNeighborhood>,
 }
 
 /// District index of a violation that belongs to no single district.
@@ -51,6 +54,10 @@ pub enum ConstraintKind {
         hub: StationIndex,
     },
     HubNotInOwnZone {
+        hub: StationIndex,
+    },
+    MemberOutsideNeighborCellsOfHub {
+        member: StationIndex,
         hub: StationIndex,
     },
 }
@@ -107,6 +114,11 @@ impl std::fmt::Display for ConstraintViolation {
                 "district {}: hub station index {} is not a member of its own zone",
                 self.district_index, hub.0
             ),
+            ConstraintKind::MemberOutsideNeighborCellsOfHub { member, hub } => write!(
+                f,
+                "district {}: station index {} is neither in the grid cell of hub station index {} nor in a cell beside it",
+                self.district_index, member.0, hub.0
+            ),
         }
     }
 }
@@ -131,6 +143,7 @@ pub fn find_constraint_violations(input: &ConstraintCheckInput) -> Vec<Constrain
             .filter_map(|&member| input.stations.get(member.0))
             .collect();
         check_district_reach(input, district_index, &mut violations);
+        check_district_cells(input, district_index, &mut violations);
         check_hub_is_member(input, district_index, &mut violations);
         check_district_balance(input, district_index, &members, &mut violations);
         if let Some(targets) = &tier_targets {
@@ -247,6 +260,32 @@ fn check_district_reach(
                 },
                 measured_value: count_as_f64(member.0),
                 allowed_limit: count_as_f64(district.hub_station.0),
+            });
+        }
+    }
+}
+
+/// Only under the neighbour-cell rule. Out-of-range stations are already reported by the membership and reach checks.
+fn check_district_cells(
+    input: &ConstraintCheckInput,
+    district_index: usize,
+    violations: &mut Vec<ConstraintViolation>,
+) {
+    let Some(cells) = input.cell_neighborhood else {
+        return;
+    };
+    let district = &input.solution.districts[district_index];
+    let hub = district.hub_station;
+    if hub.0 >= input.stations.len() {
+        return;
+    }
+    for &member in &district.member_stations {
+        if member.0 < input.stations.len() && !cells.is_allocation_allowed(member, hub) {
+            violations.push(ConstraintViolation {
+                district_index,
+                constraint: ConstraintKind::MemberOutsideNeighborCellsOfHub { member, hub },
+                measured_value: count_as_f64(member.0),
+                allowed_limit: count_as_f64(hub.0),
             });
         }
     }

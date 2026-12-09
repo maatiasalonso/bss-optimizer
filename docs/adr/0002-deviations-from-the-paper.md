@@ -21,18 +21,30 @@ An assignment model stops at a relative gap between its best solution and its bo
 `run` sets neither unless the flags are given, so HiGHS then runs to its own default gap. The first version of the stored grid
 used a 10 s limit and no gap; ADR 0001 records why that changed.
 
-## Not implemented
+### Grid cells and neighbouring cells
+The paper lays a grid with K cells over the map and calls two cells neighbours when they share a side or a part of one. A
+station may go only to a hub in its own cell or in a neighbouring cell, and a hub may be swapped only for a station of those
+cells. `run --neighbor-cells` and the neighbour-cell rows of `paper-grid` do the same: the search starts with one hub per
+cell, a hub is swapped for a station of its cell or of a cell beside it, the assignment model has variables only for pairs in
+the same or in neighbouring cells, and the checker reports any station outside them. It is an option. Without it the search
+runs as described under Differs.
 
-### Allocation limited to neighbouring grid cells
-The paper lets a station be assigned only to a hub in its own grid cell or in a neighbouring cell. The code
-has no such allocation step. Reason: not built; the clustering adapters restrict the hub swaps instead (see below), which is a different restriction. A paper mode with neighbour cells is tracked in Linear PER-120.
+The paper shows its grid as a figure (Figure 2b) and prints no coordinates, so two points are ours:
+
+- With 15 cells the grid is the hand-made one this code base already had in `src/infrastructure/clustering/grid.rs`: six cells
+  in the north row, three below them, then three rows of two. It is assumed, not confirmed, to be the grid of that figure.
+- For any other cell count no grid is published. The code cuts the stations into rows from south to north and each row into
+  cells from west to east, so that every cell holds about the same number of stations. PT_V1 and PT_V2 (K 7) use this grid.
+  A grid of equal boxes over the bounding box was tried first: it left cells with a single station, and no setting of PT_V1
+  or PT_V2 had a feasible start on it.
 
 ## Differs
 
 ### Clustering seeds the hub set and restricts the hub swaps
 The initial hub set takes one station from each group of a spatial partition (balanced K-Means by default, K-Means or a
 manual grid by option), and each swap replaces a hub with another station of the same group. The paper's neighbourhood
-moves are not limited to one group. Reason: the 2024 follow-up studies k-means grids as a guide for local search, and the
+moves are not limited to one group. This is the default; under `--neighbor-cells` the groups are the grid cells and a swap
+may also take a station of a neighbouring cell, as in the paper. Reason: the 2024 follow-up studies k-means grids as a guide for local search, and the
 restriction keeps candidate generation cheap and every candidate coverable. It narrows the search space, so the code can miss
 hub sets the paper's neighbourhood could reach.
 
@@ -78,4 +90,5 @@ The paper prints its objective as the largest pairwise distance inside a zone, b
 ## Consequences
 
 - Stored results describe this implementation, not the paper's algorithm.
-- The item under Not implemented is a feature (Linear PER-120), not a documentation fix.
+- The stored grid holds every setting under both allocation rules, so the effect of the neighbour-cell rule on this
+  implementation can be read from one file. It says nothing about the paper's own results.

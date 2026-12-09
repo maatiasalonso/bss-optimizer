@@ -25,6 +25,7 @@
 │   • `AssignmentSolverPort`                                             │
 │   • `SpatialClustererPort`                                             │
 │   • `RunRepositoryPort`                                                │
+│   • `CellLayoutPort`                                                   │
 └──────────────────┬─────────────────────────────────┬───────────────────┘
                    │                                 │
                    ▼                                 ▼
@@ -34,12 +35,13 @@
 │                                     │  │                               │
 │  • Primitives: `StationIndex`,      │  │  • Solver: `HighsAdapter`     │
 │    `StationId`, `Meters`, `NetFlow`,│  │    (sparse MIP via HiGHS)     │
-│    `PriorityTier`                   │  │  • Clustering: BalancedKMeans │
+│    `PriorityTier`, `CellIndex`      │  │  • Clustering: BalancedKMeans │
 │  • Entities: `Station`, `District`  │  │    NaiveKMeans, ManualGrid    │
 │  • Aggregates: `DistrictingSolution`│  │  • Persistence: SqliteRepo    │
 │  • Spatial: `DistanceMatrix`,       │  │    (`districting.db`)         │
 │    `ReachabilityMap`,               │  │  • Export: GeoJSON, receipt   │
-│    `PriorityBuckets`                │  │    JSON, paper-grid report    │
+│    `PriorityBuckets`,               │  │    JSON, paper-grid report    │
+│    `CellNeighborhood`               │  │  • Grid cells: PaperCellGrid  │
 │  • Checker: `find_constraint_       │  │  • Loader: instance files     │
 │    violations`                       │  │    (`data_loader.rs`)         │
 └─────────────────────────────────────┘  └───────────────────────────────┘
@@ -63,7 +65,7 @@
 * **`PriorityBuckets`**: station indices grouped by priority tier, so constraint construction reads one tier directly.
 
 ### Constraint checker (`constraints.rs`)
-`find_constraint_violations` recomputes the following from the districts alone, without the solver: every station is in exactly one zone, there are K non-empty zones, each hub is in its own zone, each member is reachable from its hub, and alpha and beta hold in every zone. Beta is checked on priority tier 1 only unless `allprior` is true; the three instance files set `restrc_allprior` to 0. The optimize use case applies it to its best solution and reports the violations; `paper-grid` applies it to every cell and stores its verdict. The checker, not the solver, decides feasibility.
+`find_constraint_violations` recomputes the following from the districts alone, without the solver: every station is in exactly one zone, there are K non-empty zones, each hub is in its own zone, each member is reachable from its hub, and alpha and beta hold in every zone. Under the neighbour-cell rule it also checks that each member is in the grid cell of its hub or in a cell beside it. Beta is checked on priority tier 1 only unless `allprior` is true; the three instance files set `restrc_allprior` to 0. The optimize use case applies it to its best solution and reports the violations; `paper-grid` applies it to every cell and stores its verdict. The checker, not the solver, decides feasibility.
 
 ---
 
@@ -118,6 +120,15 @@ The code has one neighbourhood, parameterised by a step size $k \in \{1, 2, 3\}$
 * Step sizes are tried in order 1, 2, 3. The first step size that finds a candidate better than the best so far ends the iteration; if none improves, the iteration ends without change.
 
 Iterations stop when the requested count is reached or, with `--max-stale-iterations`, after that many consecutive iterations without improvement. The paper stops after N/4 iterations without improvement; `paper-grid` applies that rule and `run` applies it only when the flag is given. An assignment model can also stop at a relative gap between its best solution and its bound (`--solver-mip-gap`); the paper and `paper-grid` use 2 % ([ADR 0001](docs/adr/0001-benchmark-protocol.md)).
+
+### The neighbour-cell rule of the paper
+With `run --neighbor-cells`, and on the neighbour-cell rows of `paper-grid`, the search follows the grid-cell rule of the paper. A grid with K cells is laid over the stations (`PaperCellGrid`, behind `CellLayoutPort`), and two cells are neighbours when they share a side or a part of one. The rule changes three things:
+
+* The groups of the initial partition are the grid cells.
+* A hub is swapped for a station of its own cell or of a neighbouring cell, so a hub can move to the cell beside it.
+* A station may be assigned only to a hub in its own cell or in a neighbouring cell. The reachability map is narrowed to those pairs once (`ReachabilityMap::restricted_to_neighbor_cells`), so the assignment model has no variable for any other pair, and the checker reports a station outside them.
+
+Which grid is used, and what about it is assumed, is in [ADR 0002](docs/adr/0002-deviations-from-the-paper.md).
 
 ### Parallelism
 Candidates of one step size are evaluated concurrently with Rayon. The solver port must be `Send + Sync`.

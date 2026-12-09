@@ -1,3 +1,4 @@
+use super::cells::CellNeighborhood;
 use super::station::Station;
 use super::types::{Meters, StationIndex};
 
@@ -104,6 +105,33 @@ impl ReachabilityMap {
         Self {
             neighbors_within_dmax: neighbors,
         }
+    }
+
+    /// The same map without the pairs the neighbour-cell rule of the paper forbids.
+    #[must_use]
+    pub fn restricted_to_neighbor_cells(&self, cells: &CellNeighborhood) -> Self {
+        let neighbors_within_dmax = self
+            .neighbors_within_dmax
+            .iter()
+            .enumerate()
+            .map(|(center_position, reachable)| {
+                let center = StationIndex(center_position);
+                reachable
+                    .iter()
+                    .copied()
+                    .filter(|&station| cells.is_allocation_allowed(station, center))
+                    .collect()
+            })
+            .collect();
+        Self {
+            neighbors_within_dmax,
+        }
+    }
+
+    /// Ordered (centre, station) pairs the map allows, a station with itself included.
+    #[must_use]
+    pub fn pair_count(&self) -> usize {
+        self.neighbors_within_dmax.iter().map(Vec::len).sum()
     }
 
     /// Fast lookup: returns the list of stations reachable from center within dmax

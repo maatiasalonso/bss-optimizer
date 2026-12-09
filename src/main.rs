@@ -1,4 +1,6 @@
-use bss_optimizer::application::ports::{RunRecord, RunRepositoryPort, SpatialClustererPort};
+use bss_optimizer::application::ports::{
+    CellLayoutPort, RunRecord, RunRepositoryPort, SpatialClustererPort,
+};
 use bss_optimizer::application::use_cases::benchmark::BenchmarkError;
 use bss_optimizer::application::use_cases::{
     BenchmarkConfig, BenchmarkUseCase, OptimizationConfig, OptimizeDistrictingUseCase,
@@ -6,7 +8,7 @@ use bss_optimizer::application::use_cases::{
 };
 use bss_optimizer::domain::ConstraintViolation;
 use bss_optimizer::infrastructure::clustering::{
-    BalancedKMeansClusterer, ManualGridClusterer, NaiveKMeansClusterer,
+    BalancedKMeansClusterer, ManualGridClusterer, NaiveKMeansClusterer, PaperCellGrid,
 };
 use bss_optimizer::infrastructure::data_loader::load_instance_from_files;
 use bss_optimizer::infrastructure::export::{
@@ -61,10 +63,11 @@ fn print_paper_grid_progress(row: &PaperGridRow) {
     let describe =
         |value: Option<u64>| value.map_or_else(|| "-".to_string(), |inner| inner.to_string());
     eprintln!(
-        "cell done: {} alpha {} beta {}: {:?}, best {} m, {} iterations, {} ms",
+        "cell done: {} alpha {} beta {} ({:?}): {:?}, best {} m, {} iterations, {} ms",
         row.instance_file,
         row.balance_alpha,
         row.priority_beta,
+        row.cell_rule,
         row.status,
         describe(row.best_objective_m.map(u64::from)),
         describe(row.iterations_run.map(|count| count as u64)),
@@ -133,6 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             solver_time_limit,
             solver_mip_gap,
             max_stale_iterations,
+            neighbor_cells,
             balance,
             priority,
             allprior,
@@ -151,24 +155,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let priority = priority.unwrap_or(instance.default_priority);
             let allprior = allprior.unwrap_or(instance.default_allprior);
 
-            // Dependency Injection: Select Clusterer Adapter
-            let clusterer: Box<dyn SpatialClustererPort> = match method {
-                MethodArg::Balanced => Box::new(BalancedKMeansClusterer),
-                MethodArg::Kmeans => Box::new(NaiveKMeansClusterer),
-                MethodArg::Grid => Box::new(ManualGridClusterer),
+            // The grid-cell rule brings its own grid, so its cells are the groups the search starts from.
+            let cell_neighborhood = neighbor_cells.then(|| {
+                exit_on_report_error(
+                    PaperCellGrid.cell_neighborhood(&instance.stations, num_clusters),
+                )
+            });
+            let (partition_name, partitions) = if let Some(cells) = &cell_neighborhood {
+                (PaperCellGrid.layout_name(), cells.cells().to_vec())
+            } else {
+                // Dependency Injection: Select Clusterer Adapter
+                let clusterer: Box<dyn SpatialClustererPort> = match method {
+                    MethodArg::Balanced => Box::new(BalancedKMeansClusterer),
+                    MethodArg::Kmeans => Box::new(NaiveKMeansClusterer),
+                    MethodArg::Grid => Box::new(ManualGridClusterer),
+                };
+                (
+                    clusterer.algorithm_name(),
+                    clusterer.partition(&instance.stations, num_clusters, seed),
+                )
             };
+            println!("⚡ Running spatial partitioning: {partition_name}...");
 
-            println!(
-                "⚡ Running spatial partitioning: {}...",
-                clusterer.algorithm_name()
-            );
-            let partitions = clusterer.partition(&instance.stations, num_clusters, seed);
+            // The rule narrows reachability once, so solver, search and checker all read the same pairs.
+            let restricted_reachability = cell_neighborhood
+                .as_ref()
+                .map(|cells| instance.reachability.restricted_to_neighbor_cells(cells));
+            let reachability = restricted_reachability
+                .as_ref()
+                .unwrap_or(&instance.reachability);
+            if neighbor_cells {
+                println!(
+                    "✓ Grid-cell rule of the paper: {} of {} reachable pairs stay allowed.",
+                    reachability.pair_count(),
+                    instance.reachability.pair_count()
+                );
+            }
 
             // Dependency Injection: Solver Adapter (Sparse HiGHS without nested loops!)
             let solver = HighsAssignmentSolver::new(
                 &instance.stations,
                 &instance.distances,
-                &instance.reachability,
+                reachability,
                 &instance.priority_buckets,
                 instance.dmax,
             )
@@ -197,12 +225,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let use_case = OptimizeDistrictingUseCase::new(
                 &instance.stations,
                 &instance.distances,
-                &instance.reachability,
+                reachability,
                 instance.dmax,
                 &partitions,
                 &solver,
                 config,
-            );
+            )
+            .with_cell_neighborhood(cell_neighborhood.as_ref());
 
             let output = exit_on_optimize_error(use_case.execute(
                 move |iter, _total, best_dist, improved| {
@@ -238,7 +267,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 instance_name: &instance.name,
                 num_stations: instance.num_stations,
                 num_clusters,
-                method_name: method.display_name(),
+                method_name: if neighbor_cells {
+                    partition_name
+                } else {
+                    method.display_name()
+                },
                 balance_ratio: balance,
                 priority_tolerance: priority,
                 iterations_limit: iterations,
@@ -277,6 +310,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             if output.constraint_violations.is_empty() {
                 println!("Constraint check: feasible (alpha {balance}, beta {priority})");
+                if neighbor_cells {
+                    println!(
+                        "Grid-cell rule: every station is in the grid cell of its hub or in a cell beside it"
+                    );
+                }
             } else {
                 exit_with_violations(&output.constraint_violations);
             }
@@ -517,6 +555,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let environment = HighsPaperGridEnvironment::new(geo_path);
                 let results = PaperGridUseCase::new(&environment, &BalancedKMeansClusterer, config)
+                    .with_cell_layout(Some(&PaperCellGrid))
                     .execute_with_progress(&mut print_paper_grid_progress)
                     .unwrap_or_else(|error| {
                         eprintln!("error: {error}");

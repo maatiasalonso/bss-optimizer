@@ -7,6 +7,7 @@ pub use optimize::{
     OptimizationConfig, OptimizationOutput, OptimizeDistrictingUseCase, OptimizeError,
 };
 pub use paper_grid::{
-    PaperGridConfig, PaperGridEnvironmentPort, PaperGridError, PaperGridInstanceView,
-    PaperGridResults, PaperGridRow, PaperGridSolverLimits, PaperGridStatus, PaperGridUseCase,
+    PaperGridCellRule, PaperGridConfig, PaperGridEnvironmentPort, PaperGridError,
+    PaperGridInstanceView, PaperGridResults, PaperGridRow, PaperGridSolverLimits, PaperGridStatus,
+    PaperGridUseCase,
 };

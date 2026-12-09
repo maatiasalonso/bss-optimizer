@@ -18,6 +18,16 @@ impl fmt::Display for StationIndex {
     }
 }
 
+/// Strongly-typed 0-based index of a grid cell (0..K-1)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct CellIndex(pub usize);
+
+impl fmt::Display for CellIndex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "cell:{}", self.0)
+    }
+}
+
 /// Strongly-typed 1-based real-world ECOBICI Station ID (1..452)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct StationId(pub usize);

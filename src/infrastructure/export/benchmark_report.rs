@@ -1,7 +1,7 @@
-use crate::application::ports::AssignmentSolverPort;
+use crate::application::ports::{AssignmentSolverPort, CellLayoutPort};
 use crate::application::use_cases::paper_grid::{
-    PaperGridEnvironmentPort, PaperGridError, PaperGridInstanceView, PaperGridResults,
-    PaperGridRow, PaperGridSolverLimits, PaperGridStatus,
+    PaperGridCellRule, PaperGridEnvironmentPort, PaperGridError, PaperGridInstanceView,
+    PaperGridResults, PaperGridRow, PaperGridSolverLimits, PaperGridStatus,
 };
 use crate::infrastructure::data_loader::load_instance_from_files;
 use crate::infrastructure::solver::HighsAssignmentSolver;
@@ -210,6 +210,33 @@ fn describe_status(row: &PaperGridRow) -> &'static str {
     }
 }
 
+fn describe_cell_rule(cell_rule: PaperGridCellRule) -> &'static str {
+    match cell_rule {
+        PaperGridCellRule::Free => "free",
+        PaperGridCellRule::NeighbourCells => "neighbour cells",
+    }
+}
+
+/// Says which grouping each cell rule started from; empty when the report holds no row of that rule.
+fn describe_cell_rules(report: &PaperGridReport) -> String {
+    let partition_of = |cell_rule: PaperGridCellRule| {
+        report
+            .rows
+            .iter()
+            .find(|row| row.cell_rule == cell_rule)
+            .map(|row| row.partition.as_deref().unwrap_or("an unnamed grouping"))
+    };
+    let mut text = String::new();
+    if let Some(grid) = partition_of(PaperGridCellRule::NeighbourCells) {
+        let free = partition_of(PaperGridCellRule::Free).unwrap_or("an unnamed grouping");
+        let _ = write!(
+            text,
+            " Each setting is measured under two allocation rules. Free: a station may go to any hub within reach, and the search starts from the groups of {free}. Neighbour cells: the rule of the paper, where a station goes only to a hub in its own grid cell or in a cell beside it and a hub swap stays within those cells, on the grid named {grid}."
+        );
+    }
+    text
+}
+
 fn describe_feasibility(row: &PaperGridRow) -> &'static str {
     match row.is_feasible {
         Some(true) => "yes",
@@ -226,7 +253,7 @@ pub fn render_markdown_table(report: &PaperGridReport) -> String {
     let mut text = String::new();
     let _ = writeln!(
         text,
-        "Measured {} on {} {} ({cpu}, {} cores) with {} and bss-optimizer {}. Seed {}, at most {} iterations per cell, stopping after {} consecutive iterations without improvement, neighbourhood size {}. An assignment model stops at a relative gap of {} or after {} s. {} s wall-clock cap for the grid, checked before each cell starts, so a cell that starts before the cap runs to its end. Hardware differs from the paper's, so no speedup ratio is claimed.",
+        "Measured {} on {} {} ({cpu}, {} cores) with {} and bss-optimizer {}. Seed {}, at most {} iterations per cell, stopping after {} consecutive iterations without improvement, neighbourhood size {}. An assignment model stops at a relative gap of {} or after {} s. {} s wall-clock cap for the grid, checked before each cell starts, so a cell that starts before the cap runs to its end.{} Hardware differs from the paper's, so no speedup ratio is claimed.",
         report.recorded_on,
         report.machine.os,
         report.machine.cpu_architecture,
@@ -240,19 +267,21 @@ pub fn render_markdown_table(report: &PaperGridReport) -> String {
         format_optional(parameters.solver_mip_gap),
         parameters.solver_time_limit_seconds,
         report.wall_clock_cap_seconds,
+        describe_cell_rules(report),
     );
     text.push('\n');
-    text.push_str("| Instance | Stations | K | alpha | beta | Status | Feasible | Violations | Initial (m) | Best (m) | Iterations run | Runtime (ms) | Time-limited solves |\n");
-    text.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    text.push_str("| Instance | Stations | K | alpha | beta | Allocation | Status | Feasible | Violations | Initial (m) | Best (m) | Iterations run | Runtime (ms) | Time-limited solves |\n");
+    text.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     for row in &report.rows {
         let _ = writeln!(
             text,
-            "| {} | {} | {} | {:.1} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {:.1} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             row.instance_file,
             row.stations,
             row.num_clusters,
             row.balance_alpha,
             row.priority_beta,
+            describe_cell_rule(row.cell_rule),
             describe_status(row),
             describe_feasibility(row),
             format_optional(row.violation_count),
@@ -327,6 +356,7 @@ impl PaperGridEnvironmentPort for HighsPaperGridEnvironment {
         &self,
         instance_path: &Path,
         solver_limits: PaperGridSolverLimits,
+        cell_layout: Option<&dyn CellLayoutPort>,
         visit: &mut dyn FnMut(&PaperGridInstanceView<'_>),
     ) -> Result<(), PaperGridError> {
         let instance =
@@ -336,10 +366,24 @@ impl PaperGridEnvironmentPort for HighsPaperGridEnvironment {
                     reason: error.to_string(),
                 }
             })?;
+        let cell_neighborhood = cell_layout
+            .map(|layout| layout.cell_neighborhood(&instance.stations, instance.num_clusters))
+            .transpose()
+            .map_err(|error| PaperGridError::CellLayoutUnavailable {
+                instance_file: instance_path.display().to_string(),
+                reason: error.to_string(),
+            })?;
+        // Narrowed once, so the solver, the search and the checker all read the same pairs.
+        let restricted_reachability = cell_neighborhood
+            .as_ref()
+            .map(|cells| instance.reachability.restricted_to_neighbor_cells(cells));
+        let reachability = restricted_reachability
+            .as_ref()
+            .unwrap_or(&instance.reachability);
         let solver = HighsAssignmentSolver::new(
             &instance.stations,
             &instance.distances,
-            &instance.reachability,
+            reachability,
             &instance.priority_buckets,
             instance.dmax,
         )
@@ -349,11 +393,12 @@ impl PaperGridEnvironmentPort for HighsPaperGridEnvironment {
         visit(&PaperGridInstanceView {
             stations: &instance.stations,
             distances: &instance.distances,
-            reachability: &instance.reachability,
+            reachability,
             dmax: instance.dmax,
             num_clusters: instance.num_clusters,
             default_allprior: instance.default_allprior,
             solver: solver_port,
+            cell_neighborhood: cell_neighborhood.as_ref(),
         });
         Ok(())
     }

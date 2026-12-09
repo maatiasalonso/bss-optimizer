@@ -18,7 +18,7 @@ When proposing or writing code, every AI agent MUST preserve the following archi
 
 ### A. Hexagonal Architecture (Ports & Adapters)
 * **Domain Layer (`src/domain/`)**: Pure domain logic and entities. **Zero dependencies** on external crates, I/O, database drivers, or CLI libraries.
-* **Application Layer (`src/application/`)**: Use cases and decoupled port interfaces (`ports/`). All coordination passes through `AssignmentSolverPort`, `SpatialClustererPort`, and `RunRepositoryPort`.
+* **Application Layer (`src/application/`)**: Use cases and decoupled port interfaces (`ports/`). All coordination passes through `AssignmentSolverPort`, `SpatialClustererPort`, `CellLayoutPort`, and `RunRepositoryPort`.
 * **Infrastructure Layer (`src/infrastructure/`)**: Concrete technological adapters (HiGHS solver adapter, Balanced K-Means, SQLite repository, GeoJSON exporter).
 * **Presentation Layer (`src/presentation/`)**: CLI commands (`clap`) and terminal visualizations (`comfy-table`, `indicatif`).
 
@@ -74,6 +74,8 @@ To prevent the "Primitive Obsession" code smell, the codebase uses strongly-type
 | `PriorityTier` | `enum` | Criticality tier (Tier1 through Tier4). |
 | `ReachabilityMap` | Sparse Map | Pre-indexes which stations are within $d_{\max}$ for each station. |
 | `PriorityBuckets` | Sparse Buckets | Pre-indexes station indices by priority tier for $O(1)$ constraint construction. |
+| `CellIndex` | `usize` | 0-based index of a grid cell ($0 \le c < K$). Cannot be confused with a station index. |
+| `CellNeighborhood` | Partition + flags | The grid cells of the paper: the cell of each station and which cells share a side. |
 
 ### Forbidden Patterns
 * ❌ **DO NOT** use 3-level dense nested loops (`for l in ... for k in ... for i in ...`). Always use `ReachabilityMap` and `PriorityBuckets`.
