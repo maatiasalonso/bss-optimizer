@@ -1,6 +1,6 @@
 use crate::domain::{CellNeighborhood, CellNeighborhoodError, Station};
 
-/// Port for a grid over the map: which cell each station is in, and which cells share a side.
+/// Port for a grid over the map: which cell each station is in, and which cells are neighbours.
 pub trait CellLayoutPort: Send + Sync {
     fn layout_name(&self) -> &'static str;
 

@@ -285,6 +285,13 @@ pub enum Commands {
 
         #[arg(long, default_value = "README.md")]
         readme: PathBuf,
+
+        #[arg(
+            long,
+            default_value = "benchmarks/original-2020-baseline.json",
+            help = "Stored runs of the original implementation; --update-readme sets them beside the grid where --readme has the original-baseline markers"
+        )]
+        baseline: PathBuf,
     },
 }
 

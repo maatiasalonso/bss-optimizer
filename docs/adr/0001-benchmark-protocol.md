@@ -33,14 +33,14 @@ Same as the paper:
   consecutive iterations without improvement;
 - each assignment model stops at a relative gap of 2 % or after 10,000 s, whichever comes first, as in the paper;
 - on the neighbour-cell rows, the grid-cell rule of the paper: a station goes only to a hub in its own grid cell or in a
-  neighbouring one, and a hub swap stays within those cells (ADR 0002).
+  neighbouring one, and a hub swap stays within those cells, on the hand-made grids and the neighbour tables of the
+  original 2020 implementation (ADR 0002).
 
 Different, and stated in the report:
 
 - one configuration of the paper's factors: N 300, step sizes 1, 2, 3 and neighbourhood size 3; the paper also ran N 600,
   single step sizes and 9 neighbours;
-- on the free rows, balanced K-Means as the initial partition and no cell rule; on the neighbour-cell rows, a grid that is
-  the paper's only by assumption (ADR 0002);
+- on the free rows, balanced K-Means as the initial partition and no cell rule;
 - one seed (42), no statistics over seeds;
 - HiGHS instead of Gurobi 7.5;
 - connectivity is distance within dmax and `acc` = 1 (see ADR 0002), the paper derives it from dmax;
@@ -78,6 +78,21 @@ i7-10700, 8 cores, 16 GB, Gurobi 7.5, Julia 1.2) differs from ours in CPU, solve
 claimed against the paper**, and none between files recorded on different hardware. The only time figures the paper gives
 are its 10,000 s MIP limit and that most runs finished under 2,500 s; they are cited as such and not turned into a ratio.
 
+### Baseline: the runs of the original implementation
+
+`benchmarks/original-2020-baseline.json` holds the 195 runs of the original 2020 implementation of the method (rVNS in
+Julia, assignment models solved by Gurobi), read from its result files: one run per row, with the instance, alpha, beta,
+thread count, iteration limit, steps, neighbours per step, first and best objective, improvements, iterations completed and
+computing time. The instance files of those runs are byte for byte the files under `data/`. The file is a record of past
+runs: it is never measured again and never edited.
+
+`paper-grid --update-readme` sets the matching run beside each setting of the grid, between the `original-baseline`
+markers of the README. A run matches when it has the same instance, alpha and beta, 8 threads, the iteration limit of the
+grid, steps 1, 2, 3 and 3 neighbours per step. What differs between the two sides is stated with the table and in ADR 0002:
+the machine (the result files name none), the solver and its stop rule (Gurobi with default parameters against HiGHS at a
+gap of 2 %), the hub swap (same cell against same or neighbouring cell), the hub forced into its own zone, and one run or
+one seed on each side. The numbers stand side by side; no ratio is derived from them.
+
 ### Tests
 
 `tests/paper_grid.rs` runs the quick profile, checks its feasibility against the checker, bounds its runtime (60 s,
@@ -86,7 +101,10 @@ when OS and CPU architecture equal the recorded ones (otherwise it prints a note
 version differs from `Cargo.toml`. The full grid is never re-run inside a test. `tests/neighbour_cells.rs` covers the
 neighbour-cell rule: which cells of the grid are neighbours, that a search under the rule leaves no station outside the
 cells beside its hub (recomputed in the test from the cells alone), that the checker reports such a station, and that hub
-swaps stay within those cells.
+swaps stay within those cells. The stations per cell of the three hand-made grids were recomputed outside the crate from
+the membership test of the original code, and the test compares against those counts. `tests/original_baseline.rs` checks
+that the stored baseline parses with one row per run, and that the comparison in the README equals its rendering from the
+two stored files.
 
 ### Output safety
 
@@ -136,17 +154,19 @@ Five cells ended on the rule of 75 iterations before reaching 300. Every solved 
 cell under the earlier protocol, between 1.5 % and 5.9 % lower; the earlier rows ran 20 iterations, so this compares two
 protocols, not two solvers.
 
-### Measurement with both allocation rules (2026-12-09)
+### First measurement with both allocation rules (2026-12-09)
 
-The stored file holds every setting under both allocation rules, measured with the default cap of 14,400 s. The whole grid
+This section describes a measurement the stored file no longer holds. Its neighbour-cell rows ran on balanced rows for
+PT_V1 and PT_V2 and on a neighbour table for the 15-cell grid derived from shared sides, before the code of the original
+implementation was read (ADR 0002). It held every setting under both allocation rules, measured with the default cap of 14,400 s. The whole grid
 took 5,544 s. Load averages on 8 cores, read with uptime, were 5.9 before the start and 8.8 after the end; the run itself
 keeps 8 threads busy. The runtime column is an upper bound, not a clean timing.
 
-20 of 24 rows are solved and feasible, and no solve was stopped at the time limit. `data/PT_V2.dat` at alpha 0.2 has no
+20 of 24 rows were solved and feasible, and no solve was stopped at the time limit. `data/PT_V2.dat` at alpha 0.2 had no
 feasible start under either rule. The ten solved free rows end at the same objectives, after the same number of iterations,
 as in the first measurement, which ran under a much heavier load.
 
-Free against neighbour cells on the ten settings solved under both, from the stored rows:
+Free against neighbour cells on the ten settings solved under both, from the rows of that measurement:
 
 | Instance | alpha | beta | Free (m) | Neighbour cells (m) | Difference | Free runtime (s) | Neighbour-cell runtime (s) |
 |---|---|---|---|---|---|---|---|
@@ -166,9 +186,33 @@ modes of this implementation with one seed. The free rows start from balanced K-
 algorithm without its grid, so the table does not test the paper's statement that the grid improves objective and running
 time.
 
+### Measurement on the grids of the original implementation (2026-12-09)
+
+This is the measurement the stored file holds. Its neighbour-cell rows use the grids and the neighbour tables of the original
+implementation (ADR 0002). It ran with the default cap of 14,400 s and the whole grid took 8,065 s. Load averages on 8 cores,
+read with uptime, were 31.8 before the start and 5.9 after the end; the run itself keeps 8 threads busy. The runtime column is
+an upper bound, not a clean timing.
+
+20 of 24 rows are solved and feasible, and no solve was stopped at the time limit. `data/PT_V2.dat` at alpha 0.2 has no
+feasible start under either rule, and the result files of the original implementation hold no run of that setting. The ten
+solved free rows end at the same objectives, after the same number of iterations, as in the two measurements before it: the
+free rule does not read the grid. Eight solved rows ended on the rule of 75 iterations before reaching 300.
+
+Free against neighbour cells, from the README table: the neighbour-cell rule ends higher in nine of the ten settings solved
+under both, by 0.04 % to 4.0 %, and lower in one (452 stations, alpha 0.5, beta 10). Its runtime is lower in six. As before,
+this compares two modes of this implementation with one seed.
+
+Against the runs of the original implementation, from the README comparison: on the six settings of the two half instances
+the neighbour-cell row ends at a lower objective than the original run, and on the four settings of the 452-station instance
+the original run ends lower. The comparison cannot tell the causes apart: the stop rule of an assignment model (default
+parameters of Gurobi against a gap of 2 % in HiGHS), the hub forced into its own zone, the pool of a hub swap, and one run on
+each side. The original recorded the longer computing time in all ten settings; its machine is not recorded and ours was under
+load, so nothing follows about the speed of either code on equal hardware.
+
 ## Refresh
 
-Command (single entry point, runs the grid, writes the report and rewrites the README table):
+Command (single entry point, runs the grid, writes the report and rewrites the README table and the comparison with the
+original implementation):
 
 ```bash
 cargo build --release
@@ -188,7 +232,8 @@ The owner refreshes the stored results on any of these triggers:
 
 ## Consequences
 
-- The README can quote only numbers that are in the stored file, with the machine beside them.
+- The README can quote only numbers that are in the stored file or in the stored baseline of the original implementation,
+  with the machine beside them where one is known.
 - A cell without a feasible start is published as such; it is a finding about the search bound or the setting, not an error.
 - Results from one machine are not reproducible to the millisecond on another; objectives are compared only on the
   recording platform.

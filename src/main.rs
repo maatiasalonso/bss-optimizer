@@ -12,9 +12,11 @@ use bss_optimizer::infrastructure::clustering::{
 };
 use bss_optimizer::infrastructure::data_loader::load_instance_from_files;
 use bss_optimizer::infrastructure::export::{
-    ensure_out_path_is_writable, export_districts_geojson, read_paper_grid_report,
-    read_readme_with_markers, render_markdown_table, update_readme_file, write_paper_grid_report,
-    HighsPaperGridEnvironment, PaperGridReport, StandardRunReceipt,
+    ensure_out_path_is_writable, export_districts_geojson, has_baseline_block,
+    read_original_baseline, read_paper_grid_report, read_readme_with_markers,
+    render_baseline_comparison, render_markdown_table, update_readme_baseline_block,
+    update_readme_file, write_paper_grid_report, HighsPaperGridEnvironment, OriginalBaseline,
+    PaperGridReport, StandardRunReceipt,
 };
 use bss_optimizer::infrastructure::persistence::SqliteRunRepository;
 use bss_optimizer::infrastructure::HighsAssignmentSolver;
@@ -114,6 +116,16 @@ fn exit_on_report_error<T>(result: Result<T, impl std::fmt::Display>) -> T {
         eprintln!("error: {error}");
         std::process::exit(1);
     })
+}
+
+/// The stored runs of the original implementation, read before any cell runs so a bad file never costs a full grid.
+/// Nothing when the README has no block for them.
+fn read_baseline_for_readme(
+    readme: &std::path::Path,
+    baseline: &std::path::Path,
+) -> Option<OriginalBaseline> {
+    exit_on_report_error(has_baseline_block(readme))
+        .then(|| exit_on_report_error(read_original_baseline(baseline)))
 }
 
 // Reason: CLI dispatch stays one match; Debug on paths keeps the quoted output the CLI prints today.
@@ -518,6 +530,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             from_file,
             update_readme,
             readme,
+            baseline,
         } => {
             // Refusals come before the run so a bad path never costs a full grid.
             if quick && !was_given_on_command_line(&matches, ARGUMENT_NAME_OUT) {
@@ -537,6 +550,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if update_readme {
                 exit_on_report_error(read_readme_with_markers(&readme));
             }
+            let original_baseline = update_readme
+                .then(|| read_baseline_for_readme(&readme, &baseline))
+                .flatten();
 
             let report = if from_file {
                 exit_on_report_error(read_paper_grid_report(&out))
@@ -570,6 +586,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if update_readme {
                 exit_on_report_error(update_readme_file(&readme, &render_markdown_table(&report)));
                 println!("Updated the paper-grid table in {}", readme.display());
+            }
+            if let Some(original_baseline) = &original_baseline {
+                exit_on_report_error(update_readme_baseline_block(
+                    &readme,
+                    &render_baseline_comparison(&report, original_baseline),
+                ));
+                println!(
+                    "Updated the comparison with the original implementation in {}",
+                    readme.display()
+                );
             }
         }
     }
