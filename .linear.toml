@@ -1,0 +1,6 @@
+# linear cli
+# https://github.com/schpet/linear-cli
+
+workspace = "personal-software-engineer"
+team_id = "PER"
+issue_sort = "priority"
