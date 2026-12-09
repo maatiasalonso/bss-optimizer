@@ -11,7 +11,7 @@ Terms used in the code, the instance files and the documentation. The model is t
 | Feasible | `is_feasible`, Feasible column | A result with no violation found by the independent checker `find_constraint_violations`: each station is in exactly one zone, there are K non-empty zones, each hub is in its own zone, each member is reachable from its hub, alpha holds in every zone, and beta holds on priority tier 1 (all four tiers only with `allprior`). Under the neighbour-cell rule each member must also be in the grid cell of its hub or in a cell beside it. The solver does not decide it. |
 | Beta target | `compute_tier_targets` | The even share of a tier that beta is measured from: the tier's station total divided by K, rounded down (floor(total / K)). The paper's constraint uses total / K without rounding; see ADR 0002. |
 | Priority tier | `PriorityTier` (Tier1 to Tier4) | A criticality class given to each station in the instance file. By default beta applies to Tier 1 only; with `allprior` it applies to all four tiers. |
-| Connectivity | `acc` | A 0/1 flag per pair of stations in the instance file. In this code a pair is reachable when its distance is at most dmax and acc is 1. What acc encodes is open (Linear PER-111); see ADR 0002. |
+| Connectivity | `acc` | A 0/1 flag per pair of stations in the instance file. In this code a pair is reachable when its distance is at most dmax and acc is 1. What acc encodes is open; see ADR 0002. |
 | dmax | `dmax` | The maximum distance, in metres, between a station and the hub it is assigned to. |
 | Net flow | `NetFlow` | A station's inflow minus outflow of bikes. |
 | Step size | k in {1, 2, 3} | The number of hubs replaced at once when a neighbouring hub set is generated. |
