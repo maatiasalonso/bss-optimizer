@@ -5,9 +5,8 @@ use std::fs;
 use std::path::Path;
 
 const DISTRICT_COLORS: [&str; 15] = [
-    "#e6194B", "#3cb44b", "#ffe119", "#4363d8", "#f58231",
-    "#911eb4", "#42d4f4", "#f032e6", "#bfef45", "#fabed4",
-    "#469990", "#dcbeff", "#9A6324", "#fffac8", "#800000",
+    "#e6194B", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#42d4f4", "#f032e6",
+    "#bfef45", "#fabed4", "#469990", "#dcbeff", "#9A6324", "#fffac8", "#800000",
 ];
 
 pub fn export_districts_geojson<P: AsRef<Path>>(
@@ -21,7 +20,7 @@ pub fn export_districts_geojson<P: AsRef<Path>>(
 
     for d in &solution.districts {
         let color = DISTRICT_COLORS[d.cluster_idx % DISTRICT_COLORS.len()];
-        let hub_st = &stations[d.hub_station.0];
+        let hub_station_data = &stations[d.hub_station.0];
 
         for &st_idx in &d.member_stations {
             let st = &stations[st_idx.0];
@@ -57,7 +56,7 @@ pub fn export_districts_geojson<P: AsRef<Path>>(
                         "type": "LineString",
                         "coordinates": [
                             [st.lon, st.lat],
-                            [hub_st.lon, hub_st.lat]
+                            [hub_station_data.lon, hub_station_data.lat]
                         ]
                     },
                     "properties": {
@@ -75,7 +74,7 @@ pub fn export_districts_geojson<P: AsRef<Path>>(
 
     let geojson: Value = json!({
         "type": "FeatureCollection",
-        "name": "BSS_Ecobici_Districts_SOTA",
+        "name": "BSS_Ecobici_Districts",
         "features": features
     });
 

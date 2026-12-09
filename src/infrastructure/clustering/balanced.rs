@@ -10,6 +10,8 @@ impl SpatialClustererPort for BalancedKMeansClusterer {
         "Balanced / Constrained K-Means"
     }
 
+    // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+    #[allow(clippy::cast_precision_loss)]
     fn partition(
         &self,
         stations: &[Station],
@@ -34,19 +36,22 @@ impl SpatialClustererPort for BalancedKMeansClusterer {
                         let s = &stations[st_idx.0];
 
                         for (c_to, target_members) in partitions.iter().enumerate() {
-                            if c_to != c_from && target_members.len() < max_allowed && !target_members.is_empty() {
+                            if c_to != c_from
+                                && target_members.len() < max_allowed
+                                && !target_members.is_empty()
+                            {
                                 let avg_d: f64 = target_members
-                                        .iter()
-                                        .map(|&m| {
-                                            let other = &stations[m.0];
-                                            (s.lat - other.lat).powi(2) + (s.lon - other.lon).powi(2)
-                                        })
-                                        .sum::<f64>()
-                                        / target_members.len() as f64;
-                                    if avg_d < best_dist {
-                                        best_dist = avg_d;
-                                        best_target = Some(c_to);
-                                    }
+                                    .iter()
+                                    .map(|&m| {
+                                        let other = &stations[m.0];
+                                        (s.lat - other.lat).powi(2) + (s.lon - other.lon).powi(2)
+                                    })
+                                    .sum::<f64>()
+                                    / target_members.len() as f64;
+                                if avg_d < best_dist {
+                                    best_dist = avg_d;
+                                    best_target = Some(c_to);
+                                }
                             }
                         }
 

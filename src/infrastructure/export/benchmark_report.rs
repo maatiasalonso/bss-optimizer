@@ -34,6 +34,7 @@ impl MachineDescription {
         }
     }
 
+    #[must_use]
     pub fn is_same_platform_as(&self, other: &Self) -> bool {
         self.os == other.os && self.cpu_architecture == other.cpu_architecture
     }
@@ -69,6 +70,7 @@ pub struct PaperGridReport {
 }
 
 impl PaperGridReport {
+    #[must_use]
     pub fn from_results(results: PaperGridResults, wall_clock_cap_seconds: u64) -> Self {
         Self {
             schema: PAPER_GRID_SCHEMA.to_string(),
@@ -137,7 +139,12 @@ pub fn ensure_out_path_is_writable(path: &Path) -> Result<(), BenchmarkReportErr
         let existing = std::fs::read_to_string(path).map_err(|error| io_error(path, &error))?;
         let is_own_report = serde_json::from_str::<serde_json::Value>(&existing)
             .ok()
-            .and_then(|value| value.get(SCHEMA_FIELD).and_then(|v| v.as_str()).map(str::to_owned))
+            .and_then(|value| {
+                value
+                    .get(SCHEMA_FIELD)
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned)
+            })
             .is_some_and(|schema| schema == PAPER_GRID_SCHEMA);
         return if is_own_report {
             Ok(())
@@ -147,11 +154,15 @@ pub fn ensure_out_path_is_writable(path: &Path) -> Result<(), BenchmarkReportErr
             })
         };
     }
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
     match parent {
-        Some(directory) if !directory.is_dir() => Err(BenchmarkReportError::OutputDirectoryMissing {
-            path: path.to_path_buf(),
-        }),
+        Some(directory) if !directory.is_dir() => {
+            Err(BenchmarkReportError::OutputDirectoryMissing {
+                path: path.to_path_buf(),
+            })
+        }
         _ => Ok(()),
     }
 }
@@ -161,12 +172,11 @@ pub fn write_paper_grid_report(
     path: &Path,
 ) -> Result<(), BenchmarkReportError> {
     ensure_out_path_is_writable(path)?;
-    let mut text = serde_json::to_string_pretty(report).map_err(|error| {
-        BenchmarkReportError::NotAReport {
+    let mut text =
+        serde_json::to_string_pretty(report).map_err(|error| BenchmarkReportError::NotAReport {
             path: path.to_path_buf(),
             reason: error.to_string(),
-        }
-    })?;
+        })?;
     text.push('\n');
     std::fs::write(path, text).map_err(|error| io_error(path, &error))
 }
@@ -209,13 +219,10 @@ fn describe_feasibility(row: &PaperGridRow) -> &'static str {
 }
 
 /// Pure function of the report, so two renders of the same file are byte-identical.
+#[must_use]
 pub fn render_markdown_table(report: &PaperGridReport) -> String {
     let parameters = report.rows.first().unwrap_or(&report.quick_row);
-    let cpu = report
-        .machine
-        .cpu_model
-        .as_deref()
-        .unwrap_or("unknown CPU");
+    let cpu = report.machine.cpu_model.as_deref().unwrap_or("unknown CPU");
     let mut text = String::new();
     let _ = writeln!(
         text,
@@ -265,7 +272,9 @@ pub fn replace_between_markers(
     let missing_markers = || BenchmarkReportError::ReadmeMissingMarkers {
         path: readme_path.to_path_buf(),
     };
-    let start_at = readme_text.find(README_START_MARKER).ok_or_else(missing_markers)?;
+    let start_at = readme_text
+        .find(README_START_MARKER)
+        .ok_or_else(missing_markers)?;
     let content_from = start_at + README_START_MARKER.len();
     let end_offset = readme_text[content_from..]
         .find(README_END_MARKER)
@@ -296,13 +305,14 @@ pub fn update_readme_file(
     std::fs::write(readme_path, updated).map_err(|error| io_error(readme_path, &error))
 }
 
-/// Production adapter: instance files from disk, assignment models solved by HiGHS.
+/// Production adapter: instance files from disk, assignment models solved by `HiGHS`.
 #[derive(Debug, Clone)]
 pub struct HighsPaperGridEnvironment {
     geodata_path: PathBuf,
 }
 
 impl HighsPaperGridEnvironment {
+    #[must_use]
     pub fn new(geodata_path: PathBuf) -> Self {
         Self { geodata_path }
     }
@@ -315,12 +325,13 @@ impl PaperGridEnvironmentPort for HighsPaperGridEnvironment {
         solver_time_limit_seconds: f64,
         visit: &mut dyn FnMut(&PaperGridInstanceView<'_>),
     ) -> Result<(), PaperGridError> {
-        let instance = load_instance_from_files(instance_path, &self.geodata_path).map_err(
-            |error| PaperGridError::InstanceUnavailable {
-                instance_file: instance_path.display().to_string(),
-                reason: error.to_string(),
-            },
-        )?;
+        let instance =
+            load_instance_from_files(instance_path, &self.geodata_path).map_err(|error| {
+                PaperGridError::InstanceUnavailable {
+                    instance_file: instance_path.display().to_string(),
+                    reason: error.to_string(),
+                }
+            })?;
         let solver = HighsAssignmentSolver::new(
             &instance.stations,
             &instance.distances,

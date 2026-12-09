@@ -324,7 +324,7 @@ fn parse_raw_instance(file: &Path, content: &str) -> Result<RawInstance, DataLoa
             }
             FIELD_NET_FLOW_PLUS => raw.r_plus = parse_number_list(file, key, require_value(key)?)?,
             FIELD_NET_FLOW_MINUS => {
-                raw.r_minus = parse_number_list(file, key, require_value(key)?)?
+                raw.r_minus = parse_number_list(file, key, require_value(key)?)?;
             }
             FIELD_DISTRICTS => {
                 let count: usize = parse_number(file, key, require_value(key)?)?;
@@ -364,6 +364,8 @@ fn parse_raw_instance(file: &Path, content: &str) -> Result<RawInstance, DataLoa
     Ok(raw)
 }
 
+// Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+#[allow(clippy::cast_possible_truncation)]
 fn build_stations(
     geo_path: &Path,
     raw: &RawInstance,

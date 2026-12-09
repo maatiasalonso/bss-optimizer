@@ -1,7 +1,7 @@
 use bss_optimizer::application::ports::{RunRecord, RunRepositoryPort, SpatialClustererPort};
 use bss_optimizer::application::use_cases::{
-    BenchmarkConfig, BenchmarkUseCase, OptimizationConfig, OptimizeDistrictingUseCase, OptimizeError,
-    PaperGridConfig, PaperGridUseCase,
+    BenchmarkConfig, BenchmarkUseCase, OptimizationConfig, OptimizeDistrictingUseCase,
+    OptimizeError, PaperGridConfig, PaperGridUseCase,
 };
 use bss_optimizer::infrastructure::clustering::{
     BalancedKMeansClusterer, ManualGridClusterer, NaiveKMeansClusterer,
@@ -20,8 +20,8 @@ use bss_optimizer::presentation::views::{
     render_runs_list, render_summary_table, render_sweep_table,
 };
 use clap::Parser;
-use std::time::Duration;
 use indicatif::{ProgressBar, ProgressStyle};
+use std::time::Duration;
 
 /// Prints the error and exits non-zero, so an infeasible setting never panics.
 fn exit_on_optimize_error<T>(result: Result<T, OptimizeError>) -> T {
@@ -38,6 +38,8 @@ fn exit_on_report_error<T>(result: Result<T, impl std::fmt::Display>) -> T {
     })
 }
 
+// Reason: CLI dispatch stays one match; Debug on paths keeps the quoted output the CLI prints today.
+#[allow(clippy::too_many_lines, clippy::unnecessary_debug_formatting)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
@@ -59,7 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             seed,
         } => {
             print_banner();
-            println!("⚡ Loading instance data from {:?}...", dat_path);
+            println!("⚡ Loading instance data from {dat_path:?}...");
             let instance = load_instance_from_files(&dat_path, &geo_path)?;
             let num_clusters = clusters.unwrap_or(instance.num_clusters);
             println!(
@@ -77,7 +79,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 MethodArg::Grid => Box::new(ManualGridClusterer),
             };
 
-            println!("⚡ Running spatial partitioning: {}...", clusterer.algorithm_name());
+            println!(
+                "⚡ Running spatial partitioning: {}...",
+                clusterer.algorithm_name()
+            );
             let partitions = clusterer.partition(&instance.stations, num_clusters, seed);
 
             // Dependency Injection: Solver Adapter (Sparse HiGHS without nested loops!)
@@ -118,11 +123,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 config,
             );
 
-            let output = exit_on_optimize_error(use_case.execute(move |iter, _total, best_dist, improved| {
-                pb_clone.set_position(iter as u64);
-                let tag = if improved { " \x1b[32m▲ (Improved!)\x1b[0m" } else { "" };
-                pb_clone.set_message(format!("{} m{}", best_dist.0, tag));
-            }));
+            let output = exit_on_optimize_error(use_case.execute(
+                move |iter, _total, best_dist, improved| {
+                    pb_clone.set_position(iter as u64);
+                    let tag = if improved {
+                        " \x1b[32m▲ (Improved!)\x1b[0m"
+                    } else {
+                        ""
+                    };
+                    pb_clone.set_message(format!("{} m{}", best_dist.0, tag));
+                },
+            ));
             pb.finish_with_message(format!("Final FO: {}", output.solution.total_distance));
 
             println!("\n\x1b[1;33m>>> OPTIMIZATION COMPLETED SUCCESSFULLY <<<\x1b[0m\n");
@@ -161,14 +172,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
 
             let run_id = repo.save_run(&run_record)?;
-            println!("\n\x1b[32m✓ Saved execution receipt to SQLite database:\x1b[0m {:?} (Run ID: {})", db_path, run_id);
+            println!(
+                "\n\x1b[32m✓ Saved execution receipt to SQLite database:\x1b[0m {db_path:?} (Run ID: {run_id})"
+            );
 
             // 4. Save JSON Execution Receipt
             let receipt = StandardRunReceipt::build(run_id, &run_record);
-            let receipt_filename = format!("receipt_run_{:04}.json", run_id);
+            let receipt_filename = format!("receipt_run_{run_id:04}.json");
             let receipt_path = receipt_dir.join(receipt_filename);
             receipt.save_to_file(&receipt_path)?;
-            println!("\x1b[32m✓ Generated JSON execution receipt:\x1b[0m {:?}", receipt_path);
+            println!("\x1b[32m✓ Generated JSON execution receipt:\x1b[0m {receipt_path:?}");
 
             // 5. Export GeoJSON Interactive Map
             export_districts_geojson(
@@ -177,7 +190,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &instance.distances,
                 &geojson_path,
             )?;
-            println!("\x1b[32m✓ Exported interactive GeoJSON map:\x1b[0m {:?} (Ready for geojson.io)", geojson_path);
+            println!(
+                "\x1b[32m✓ Exported interactive GeoJSON map:\x1b[0m {geojson_path:?} (Ready for geojson.io)"
+            );
 
             if output.constraint_violations.is_empty() {
                 println!("Constraint check: feasible (alpha {balance}, beta {priority})");
@@ -219,13 +234,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             if k_values.is_empty() {
                 eprintln!(
-                    "\x1b[31mError: No valid cluster counts found in '{}'. Expected format e.g. -k 8,10,12,15\x1b[0m",
-                    clusters
+                    "\x1b[31mError: No valid cluster counts found in '{clusters}'. Expected format e.g. -k 8,10,12,15\x1b[0m"
                 );
                 return Ok(());
             }
 
-            println!("⚡ Loading instance data from {:?}...", dat_path);
+            println!("⚡ Loading instance data from {dat_path:?}...");
             let instance = load_instance_from_files(&dat_path, &geo_path)?;
             println!(
                 "⚡ Running parametric sweep across K = {:?} districts ({} stations, max radius {})...",
@@ -260,7 +274,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
 
             for &k in &k_values {
-                sweep_pb.set_message(format!("K = {} districts", k));
+                sweep_pb.set_message(format!("K = {k} districts"));
                 let partitions = clusterer.partition(&instance.stations, k, 42);
 
                 let config = OptimizationConfig {
@@ -318,7 +332,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             sweep_pb.finish_with_message("Sweep completed!");
 
             render_sweep_table(&sweep_results);
-            println!("\x1b[32m✓ Recorded all {} sweep runs to SQLite:\x1b[0m {:?}", total_steps, db_path);
+            println!(
+                "\x1b[32m✓ Recorded all {total_steps} sweep runs to SQLite:\x1b[0m {db_path:?}"
+            );
             println!("\x1b[36mTip: Run 'bss-optimizer analyze' to view the computed Pareto scaling curve & strategic hubs!\x1b[0m\n");
         }
 
@@ -337,7 +353,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             runs,
         } => {
             print_banner();
-            println!("⚡ Running benchmark across clustering methods ({} runs x {} iters)...", runs, iterations);
+            println!(
+                "⚡ Running benchmark across clustering methods ({runs} runs x {iterations} iters)..."
+            );
             let instance = load_instance_from_files(&dat_path, &geo_path)?;
             let balance = instance.default_balance;
             let priority = instance.default_priority;

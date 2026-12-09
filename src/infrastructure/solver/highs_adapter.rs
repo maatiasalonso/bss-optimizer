@@ -3,11 +3,11 @@ use crate::domain::{
     DistanceMatrix, DistrictingSolution, Meters, PriorityBuckets, ReachabilityMap, Station,
     StationIndex,
 };
+use good_lp::WithTimeLimit;
 use good_lp::{
     constraint, default_solver, variable, variables, Expression, ResolutionError, Solution,
     SolverModel, Variable,
 };
-use good_lp::WithTimeLimit;
 
 pub struct HighsAssignmentSolver<'a> {
     stations: &'a [Station],
@@ -18,7 +18,7 @@ pub struct HighsAssignmentSolver<'a> {
     time_limit_seconds: Option<f64>,
 }
 
-impl<'a> std::fmt::Debug for HighsAssignmentSolver<'a> {
+impl std::fmt::Debug for HighsAssignmentSolver<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HighsAssignmentSolver")
             .field("num_stations", &self.stations.len())
@@ -29,6 +29,7 @@ impl<'a> std::fmt::Debug for HighsAssignmentSolver<'a> {
 }
 
 impl<'a> HighsAssignmentSolver<'a> {
+    #[must_use]
     pub fn new(
         stations: &'a [Station],
         distances: &'a DistanceMatrix,
@@ -46,13 +47,17 @@ impl<'a> HighsAssignmentSolver<'a> {
         }
     }
 
+    #[must_use]
     pub fn with_time_limit(mut self, seconds: Option<f64>) -> Self {
         self.time_limit_seconds = seconds;
         self
     }
 }
 
-impl<'a> AssignmentSolverPort for HighsAssignmentSolver<'a> {
+impl AssignmentSolverPort for HighsAssignmentSolver<'_> {
+    // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+    // Reason: one model build (variables, constraints, solve, extraction) reads best as a single pass.
+    #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
     fn solve(
         &self,
         hubs: &[StationIndex],
@@ -64,7 +69,10 @@ impl<'a> AssignmentSolverPort for HighsAssignmentSolver<'a> {
         let k = hubs.len();
 
         // 1. Fast O(N) pre-check: verify every station can reach at least one hub
-        if !self.reachability.is_coverable(self.distances, hubs, self.dmax, n) {
+        if !self
+            .reachability
+            .is_coverable(self.distances, hubs, self.dmax, n)
+        {
             return None;
         }
 
@@ -84,7 +92,7 @@ impl<'a> AssignmentSolverPort for HighsAssignmentSolver<'a> {
             for &st_idx in reachable {
                 let dist = self.distances.dist(st_idx, hub_st).0;
                 let var = vars.add(variable().binary());
-                obj_expr += var * (dist as f64);
+                obj_expr += var * f64::from(dist);
                 x_by_station[st_idx.0].push((h_idx, var));
                 x_by_hub[h_idx].push((st_idx.0, var));
                 x_by_hub_priority[h_idx][self.stations[st_idx.0].priority.as_index()].push(var);
@@ -108,7 +116,7 @@ impl<'a> AssignmentSolverPort for HighsAssignmentSolver<'a> {
         // Constraint 2: Priority balance (using Sparse Priority Buckets - NO 3-LEVEL NESTED LOOP!)
         let cl = k as f64;
         let priority_levels = if all_priorities { 0..4 } else { 0..1 };
-        let tol = priority_tolerance as f64;
+        let tol = f64::from(priority_tolerance);
 
         for l in priority_levels {
             let bucket = self.priority_buckets.get_stations(l);
@@ -134,8 +142,8 @@ impl<'a> AssignmentSolverPort for HighsAssignmentSolver<'a> {
             // Iterate only over stations reachable from this hub, not all N stations!
             for &(st_idx, var) in hub_vars {
                 let st = &self.stations[st_idx];
-                let r_minus = st.r_minus as f64;
-                let r_plus = st.r_plus as f64;
+                let r_minus = f64::from(st.r_minus);
+                let r_plus = f64::from(st.r_plus);
 
                 let coeff1 = (1.0 - b) * r_minus - (1.0 + b) * r_plus;
                 let coeff2 = -(1.0 + b) * r_minus + (1.0 - b) * r_plus;
@@ -176,9 +184,9 @@ impl<'a> AssignmentSolverPort for HighsAssignmentSolver<'a> {
                     self.distances,
                 ))
             }
-            Err(ResolutionError::Infeasible) | Err(ResolutionError::Unbounded) => None,
+            Err(ResolutionError::Infeasible | ResolutionError::Unbounded) => None,
             Err(e) => {
-                eprintln!("HiGHS solver error: {:?}", e);
+                eprintln!("HiGHS solver error: {e:?}");
                 None
             }
         }

@@ -11,6 +11,8 @@ impl SpatialClustererPort for NaiveKMeansClusterer {
         "Naive K-Means"
     }
 
+    // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+    #[allow(clippy::cast_precision_loss)]
     fn partition(
         &self,
         stations: &[Station],

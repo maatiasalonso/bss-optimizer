@@ -16,6 +16,7 @@ pub struct District {
 }
 
 impl District {
+    #[must_use]
     pub fn station_count(&self) -> usize {
         self.member_stations.len()
     }
@@ -32,6 +33,9 @@ pub struct DistrictingSolution {
 }
 
 impl DistrictingSolution {
+    #[must_use]
+    // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
     pub fn build(
         hubs: &[StationIndex],
         assignments: &[StationIndex],
@@ -49,7 +53,7 @@ impl DistrictingSolution {
         for (st_idx, &hub_st) in assignments.iter().enumerate() {
             let hub_pos = hub_positions[hub_st.0].unwrap_or(0);
             member_lists[hub_pos].push(StationIndex(st_idx));
-            total_distance += distances.dist(StationIndex(st_idx), hub_st).0 as u64;
+            total_distance += u64::from(distances.dist(StationIndex(st_idx), hub_st).0);
         }
 
         let mut districts = Vec::with_capacity(num_hubs);
@@ -68,17 +72,17 @@ impl DistrictingSolution {
                 if d > max_r {
                     max_r = d;
                 }
-                sum_dist += d as f64;
+                sum_dist += f64::from(d);
                 let s = &stations[m.0];
                 net += s.r_minus - s.r_plus;
                 total += s.r_minus + s.r_plus;
                 p_counts[s.priority.as_index()] += 1;
             }
 
-            let avg_d = if !members.is_empty() {
-                sum_dist / members.len() as f64
-            } else {
+            let avg_d = if members.is_empty() {
                 0.0
+            } else {
+                sum_dist / members.len() as f64
             };
 
             max_radii.push(max_r);
@@ -95,10 +99,10 @@ impl DistrictingSolution {
             });
         }
 
-        let avg_radius = if !max_radii.is_empty() {
-            max_radii.iter().map(|&r| r as f64).sum::<f64>() / max_radii.len() as f64
-        } else {
+        let avg_radius = if max_radii.is_empty() {
             0.0
+        } else {
+            max_radii.iter().map(|&r| f64::from(r)).sum::<f64>() / max_radii.len() as f64
         };
         let max_radius = Meters(*max_radii.iter().max().unwrap_or(&0));
 

@@ -49,10 +49,11 @@ pub struct StandardRunReceipt {
 }
 
 impl StandardRunReceipt {
+    #[must_use]
     pub fn build(run_id: i64, record: &RunRecord) -> Self {
         let improvement_pct = if record.initial_objective > 0 {
-            ((record.initial_objective as f64 - record.best_objective as f64)
-                / record.initial_objective as f64)
+            ((f64::from(record.initial_objective) - f64::from(record.best_objective))
+                / f64::from(record.initial_objective))
                 * 100.0
         } else {
             0.0

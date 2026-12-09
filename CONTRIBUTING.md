@@ -27,11 +27,15 @@ All contributions must respect these engineering standards:
      unused_must_use = "deny"
 
      [lints.clippy]
-     correctness = "deny"
-     suspicious = "warn"
-     complexity = "warn"
-     perf = "warn"
-     style = "warn"
+     correctness = { level = "deny", priority = -1 }
+     pedantic = { level = "warn", priority = -1 }
+     # Result- and panic-doc sections would restate the error enums for every port method.
+     missing_errors_doc = "allow"
+     missing_panics_doc = "allow"
+     suspicious = { level = "warn", priority = -1 }
+     complexity = { level = "warn", priority = -1 }
+     perf = { level = "warn", priority = -1 }
+     style = { level = "warn", priority = -1 }
      ```
    - All code must pass `cargo clippy -- -D warnings` and `cargo test`.
 3. **Mechanical Sympathy & Sparsity**:

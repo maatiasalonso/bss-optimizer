@@ -91,6 +91,8 @@ impl SqliteRunRepository {
     }
 
     /// Queries fleet scaling curve (Pareto frontier: K districts vs distance & radius)
+    // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn get_scaling_curve(&self) -> Result<Vec<ScalingCurvePoint>, Box<dyn std::error::Error>> {
         let mut stmt = self.conn.prepare(
             "SELECT num_clusters, MIN(best_objective), AVG(best_objective), AVG(avg_cluster_diameter), COUNT(*)
@@ -116,7 +118,16 @@ impl SqliteRunRepository {
     }
 
     /// Queries the most frequently selected strategic hub stations across all historical runs
-    pub fn get_top_strategic_hubs(&self, limit: usize) -> Result<Vec<StrategicHubPoint>, Box<dyn std::error::Error>> {
+    // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss
+    )]
+    pub fn get_top_strategic_hubs(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<StrategicHubPoint>, Box<dyn std::error::Error>> {
         let mut stmt = self.conn.prepare(
             "SELECT center_station_id, COUNT(*) as selection_count, AVG(station_count)
              FROM clusters_summary
@@ -141,6 +152,8 @@ impl SqliteRunRepository {
 }
 
 impl RunRepositoryPort for SqliteRunRepository {
+    // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+    #[allow(clippy::cast_possible_wrap)]
     fn save_run(&mut self, record: &RunRecord) -> Result<i64, Box<dyn std::error::Error>> {
         let tx = self.conn.transaction()?;
 
@@ -166,12 +179,12 @@ impl RunRepositoryPort for SqliteRunRepository {
                 record.iterations_limit as i64,
                 record.neighborhood_size as i64,
                 record.seed as i64,
-                record.initial_objective as i64,
-                record.best_objective as i64,
+                i64::from(record.initial_objective),
+                i64::from(record.best_objective),
                 record.num_improvements as i64,
                 record.runtime_ms as i64,
                 record.solution.avg_radius,
-                record.solution.max_radius.0 as f64,
+                f64::from(record.solution.max_radius.0),
                 centers_json,
             ],
         )?;
@@ -186,8 +199,8 @@ impl RunRepositoryPort for SqliteRunRepository {
                     run_id,
                     it.iteration as i64,
                     it.neighborhood_k as i64,
-                    it.objective_value as i64,
-                    if it.improved { 1 } else { 0 },
+                    i64::from(it.objective_value),
+                    i32::from(it.improved),
                     it.duration_ms as i64,
                 ],
             )?;
@@ -206,7 +219,7 @@ impl RunRepositoryPort for SqliteRunRepository {
                     d.station_count() as i64,
                     d.net_flow.0,
                     d.total_flow,
-                    d.max_radius.0 as f64,
+                    f64::from(d.max_radius.0),
                     d.avg_distance,
                     d.priority_distribution[0] as i64,
                     d.priority_distribution[1] as i64,
@@ -230,6 +243,8 @@ impl RunRepositoryPort for SqliteRunRepository {
         Ok(run_id)
     }
 
+    // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn list_runs(&self) -> Result<Vec<RunSummary>, Box<dyn std::error::Error>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, created_at, clustering_method, best_objective, runtime_ms, avg_cluster_diameter
@@ -253,4 +268,3 @@ impl RunRepositoryPort for SqliteRunRepository {
         Ok(list)
     }
 }
-

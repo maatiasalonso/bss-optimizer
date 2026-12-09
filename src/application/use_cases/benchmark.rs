@@ -29,7 +29,7 @@ pub struct BenchmarkUseCase<'a> {
     config: BenchmarkConfig,
 }
 
-impl<'a> std::fmt::Debug for BenchmarkUseCase<'a> {
+impl std::fmt::Debug for BenchmarkUseCase<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BenchmarkUseCase")
             .field("stations_count", &self.stations.len())
@@ -60,6 +60,8 @@ impl<'a> BenchmarkUseCase<'a> {
         }
     }
 
+    // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+    #[allow(clippy::cast_precision_loss)]
     pub fn execute(
         &self,
         clusterers: &[&dyn SpatialClustererPort],
@@ -104,7 +106,7 @@ impl<'a> BenchmarkUseCase<'a> {
             }
 
             let min_dist = *best_scores.iter().min().unwrap_or(&0);
-            let avg_dist = best_scores.iter().sum::<u32>() as f64 / best_scores.len() as f64;
+            let avg_dist = f64::from(best_scores.iter().sum::<u32>()) / best_scores.len() as f64;
             let avg_radius = avg_radii.iter().sum::<f64>() / avg_radii.len() as f64;
             let avg_runtime = runtimes.iter().sum::<f64>() / runtimes.len() as f64;
 

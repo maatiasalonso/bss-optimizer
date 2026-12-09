@@ -6,7 +6,7 @@ use std::fmt;
 pub struct StationIndex(pub usize);
 
 impl From<usize> for StationIndex {
-    #[inline(always)]
+    #[inline]
     fn from(idx: usize) -> Self {
         Self(idx)
     }
@@ -23,7 +23,7 @@ impl fmt::Display for StationIndex {
 pub struct StationId(pub usize);
 
 impl From<usize> for StationId {
-    #[inline(always)]
+    #[inline]
     fn from(id: usize) -> Self {
         Self(id)
     }
@@ -55,7 +55,8 @@ pub enum PriorityTier {
 }
 
 impl PriorityTier {
-    #[inline(always)]
+    #[inline]
+    #[must_use]
     pub fn from_u8(val: u8) -> Self {
         match val {
             1 => Self::Tier1,
@@ -65,13 +66,14 @@ impl PriorityTier {
         }
     }
 
-    #[inline(always)]
+    #[inline]
+    #[must_use]
     pub fn as_index(self) -> usize {
         (self as usize) - 1
     }
 }
 
-/// Net bike flow balance: (returns - pickups) or (r_minus - r_plus)
+/// Net bike flow balance: (returns - pickups) or (`r_minus` - `r_plus`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetFlow(pub i32);
 

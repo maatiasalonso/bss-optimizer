@@ -28,18 +28,17 @@ fn test_data_loading_and_sparse_structures() {
 
     // Verify sparse reachability map
     let reachable_from_0 = instance.reachability.reachable_from(StationIndex(0));
-    assert!(!reachable_from_0.is_empty());
+    assert_ne!(reachable_from_0, []);
     for &st_idx in reachable_from_0 {
         assert!(instance.distances.dist(StationIndex(0), st_idx) <= Meters(2500));
     }
 
     // Verify priority buckets
     let p1_stations = instance.priority_buckets.get_stations(0);
-    assert!(!p1_stations.is_empty());
+    assert_ne!(p1_stations, []);
     for &st_idx in p1_stations {
         assert_eq!(instance.stations[st_idx.0].priority, PriorityTier::Tier1);
     }
-
 }
 
 #[test]
@@ -182,7 +181,9 @@ fn test_sqlite_repository_persistence() {
         .assignments
         .iter()
         .enumerate()
-        .all(|(station, &hub)| instance.distances.dist(StationIndex(station), hub) <= instance.dmax));
+        .all(
+            |(station, &hub)| instance.distances.dist(StationIndex(station), hub) <= instance.dmax
+        ));
 
     let run_record = RunRecord {
         instance_name: &instance.name,

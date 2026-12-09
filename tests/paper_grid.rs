@@ -21,12 +21,10 @@ const GEODATA_PATH: &str = "data/geodata.txt";
 const QUICK_RUNTIME_BOUND_SECONDS: u64 = 60;
 const SOLVER_TIME_LIMIT_SECONDS: f64 = 10.0;
 const EXPECTED_GRID_ROW_COUNT: usize = 12;
-const EXPECTED_INSTANCES: [&str; 3] = [
-    "data/PT_V1.dat",
-    "data/PT_V2.dat",
-    "data/Ins_PT_452_15.dat",
-];
-const README_WITH_MARKERS: &str = "# Title\n\n<!-- paper-grid:start -->\nstale\n<!-- paper-grid:end -->\n\nfooter\n";
+const EXPECTED_INSTANCES: [&str; 3] =
+    ["data/PT_V1.dat", "data/PT_V2.dat", "data/Ins_PT_452_15.dat"];
+const README_WITH_MARKERS: &str =
+    "# Title\n\n<!-- paper-grid:start -->\nstale\n<!-- paper-grid:end -->\n\nfooter\n";
 
 fn scratch_directory(test_name: &str) -> PathBuf {
     let directory = std::env::temp_dir().join(format!("bss_paper_grid_{test_name}"));
@@ -134,8 +132,14 @@ fn committed_report_has_one_row_per_grid_cell() {
         }
     }
     for row in &report.rows {
-        assert_eq!(row.is_feasible.is_some(), row.status == PaperGridStatus::Solved);
-        assert_eq!(row.no_solution_within_cap, row.status != PaperGridStatus::Solved);
+        assert_eq!(
+            row.is_feasible.is_some(),
+            row.status == PaperGridStatus::Solved
+        );
+        assert_eq!(
+            row.no_solution_within_cap,
+            row.status != PaperGridStatus::Solved
+        );
         if row.status == PaperGridStatus::Solved {
             assert_eq!(row.is_feasible, Some(row.violation_count == Some(0)));
         }
@@ -173,7 +177,10 @@ fn quick_cell_objective_matches_the_recording_machine() {
         return;
     }
     let fresh = run_quick_profile();
-    assert_eq!(fresh.quick_row.best_objective_m, stored.quick_row.best_objective_m);
+    assert_eq!(
+        fresh.quick_row.best_objective_m,
+        stored.quick_row.best_objective_m
+    );
 }
 
 #[test]
@@ -227,7 +234,11 @@ fn quick_run_writes_report_and_refreshes_readme_in_one_command() {
         path_text(&readme),
     ]);
 
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let report = read_paper_grid_report(&out).expect("report must parse");
     assert_eq!(report.quick_row.status, PaperGridStatus::Solved);
     assert!(!std::fs::read_to_string(&readme).unwrap().contains("stale"));

@@ -131,6 +131,8 @@ fn alpha_violation_reports_district_and_measured_value() {
 }
 
 #[test]
+// Reason: station counts are far below 2^52.
+#[allow(clippy::cast_precision_loss)]
 fn beta_violation_reports_district_and_measured_value() {
     let instance = load_small_instance();
     let solution = everything_to_first_hub(&instance, instance.num_clusters);
@@ -153,7 +155,10 @@ fn beta_violation_reports_district_and_measured_value() {
         .iter()
         .find(|v| {
             v.district_index == 0
-                && v.constraint == ConstraintKind::Priority { tier: PriorityTier::Tier1 }
+                && v.constraint
+                    == ConstraintKind::Priority {
+                        tier: PriorityTier::Tier1,
+                    }
         })
         .expect("district 0 must break beta");
     assert!((found.measured_value - expected).abs() < f64::EPSILON);
@@ -203,11 +208,20 @@ fn impossible_setting_returns_error_naming_alpha_beta_and_k() {
     .execute(|_, _, _, _| {})
     .expect_err("no solver result means no feasible start");
 
-    assert!(matches!(error, OptimizeError::NoFeasibleInitialSolution { .. }));
+    assert!(matches!(
+        error,
+        OptimizeError::NoFeasibleInitialSolution { .. }
+    ));
     let message = error.to_string();
-    assert!(message.contains(&format!("alpha (balance) = {IMPOSSIBLE_BALANCE}")), "{message}");
+    assert!(
+        message.contains(&format!("alpha (balance) = {IMPOSSIBLE_BALANCE}")),
+        "{message}"
+    );
     assert!(message.contains("beta (priority) = 0"), "{message}");
-    assert!(message.contains(&format!("K = {}", instance.num_clusters)), "{message}");
+    assert!(
+        message.contains(&format!("K = {}", instance.num_clusters)),
+        "{message}"
+    );
 }
 
 #[test]
@@ -232,5 +246,8 @@ fn impossible_setting_exits_non_zero_without_panic() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(!stderr.contains("panicked"), "{stderr}");
-    assert!(stderr.contains("alpha") && stderr.contains("beta") && stderr.contains("K ="), "{stderr}");
+    assert!(
+        stderr.contains("alpha") && stderr.contains("beta") && stderr.contains("K ="),
+        "{stderr}"
+    );
 }

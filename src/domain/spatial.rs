@@ -9,6 +9,7 @@ pub struct DistanceMatrix {
 }
 
 impl DistanceMatrix {
+    #[must_use]
     pub fn new(num_stations: usize, distances: Vec<u32>) -> Self {
         assert_eq!(
             distances.len(),
@@ -21,7 +22,8 @@ impl DistanceMatrix {
         }
     }
 
-    #[inline(always)]
+    #[inline]
+    #[must_use]
     pub fn dist(&self, i: StationIndex, j: StationIndex) -> Meters {
         Meters(self.distances[i.0 * self.num_stations + j.0])
     }
@@ -36,6 +38,7 @@ pub struct ConnectivityMatrix {
 }
 
 impl ConnectivityMatrix {
+    #[must_use]
     pub fn new(num_stations: usize, is_connected_flags: Vec<bool>) -> Self {
         assert_eq!(
             is_connected_flags.len(),
@@ -48,12 +51,14 @@ impl ConnectivityMatrix {
         }
     }
 
-    #[inline(always)]
+    #[inline]
+    #[must_use]
     pub fn is_connected(&self, i: StationIndex, j: StationIndex) -> bool {
         self.is_connected_flags[i.0 * self.num_stations + j.0]
     }
 
     /// Counts pairs within dmax that the connectivity matrix excludes.
+    #[must_use]
     pub fn count_pairs_excluded_within_dmax(&self, matrix: &DistanceMatrix, dmax: Meters) -> usize {
         let mut excluded_count = 0;
         for i in 0..self.num_stations {
@@ -73,11 +78,12 @@ impl ConnectivityMatrix {
 /// This completely eliminates the need for dense nested loops during MIP model generation.
 #[derive(Debug, Clone)]
 pub struct ReachabilityMap {
-    /// stations_within_dmax[i] = list of j where dist(i, j) <= dmax and acc(i, j) is 1
+    /// `stations_within_dmax`[i] = list of j where dist(i, j) <= dmax and acc(i, j) is 1
     neighbors_within_dmax: Vec<Vec<StationIndex>>,
 }
 
 impl ReachabilityMap {
+    #[must_use]
     pub fn build(
         matrix: &DistanceMatrix,
         connectivity: &ConnectivityMatrix,
@@ -101,12 +107,14 @@ impl ReachabilityMap {
     }
 
     /// Fast lookup: returns the list of stations reachable from center within dmax
-    #[inline(always)]
+    #[inline]
+    #[must_use]
     pub fn reachable_from(&self, center: StationIndex) -> &[StationIndex] {
         &self.neighbors_within_dmax[center.0]
     }
 
     /// O(N) fast coverability check: verifies that every station can reach at least one of the selected hubs
+    #[must_use]
     pub fn is_coverable(
         &self,
         _matrix: &DistanceMatrix,
@@ -132,6 +140,7 @@ pub struct PriorityBuckets {
 }
 
 impl PriorityBuckets {
+    #[must_use]
     pub fn from_stations(stations: &[Station]) -> Self {
         let mut buckets = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
         for st in stations {
@@ -143,7 +152,8 @@ impl PriorityBuckets {
         }
     }
 
-    #[inline(always)]
+    #[inline]
+    #[must_use]
     pub fn get_stations(&self, tier_idx: usize) -> &[StationIndex] {
         &self.tier_stations[tier_idx]
     }

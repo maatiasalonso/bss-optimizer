@@ -15,12 +15,14 @@ pub struct Station {
 }
 
 impl Station {
-    #[inline(always)]
+    #[inline]
+    #[must_use]
     pub fn net_flow(&self) -> NetFlow {
         NetFlow(self.r_minus - self.r_plus)
     }
 
-    #[inline(always)]
+    #[inline]
+    #[must_use]
     pub fn total_activity(&self) -> i32 {
         self.r_minus + self.r_plus
     }
