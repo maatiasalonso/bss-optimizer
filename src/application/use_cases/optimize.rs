@@ -33,8 +33,7 @@ impl std::fmt::Display for OptimizeError {
             } => write!(
                 f,
                 "no feasible initial solution for alpha (balance) = {balance}, beta (priority) = {priority}, K = {num_clusters} after {attempts} hub sets; relax alpha or beta, or change K"
-            ),
-        }
+            ),        }
     }
 }
 
@@ -238,7 +237,11 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
             let mut best_k = self.config.neighborhood_structure[0];
 
             for &k in &self.config.neighborhood_structure {
-                let neighbor_seed = self.config.seed + (r as u64 * 1000) + (k as u64);
+                let neighbor_seed = self
+                    .config
+                    .seed
+                    .wrapping_add(r as u64 * 1000)
+                    .wrapping_add(k as u64);
                 let neighbors = self.generate_neighbors(
                     &current_hubs,
                     k,
@@ -309,6 +312,7 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
         let constraint_violations = find_constraint_violations(&ConstraintCheckInput {
             solution: &best_solution,
             stations: self.stations,
+            reachability: self.reachability,
             balance_ratio: self.config.balance,
             priority_tolerance: self.config.priority,
             num_clusters: self.cluster_partitions.len(),

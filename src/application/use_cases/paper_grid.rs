@@ -347,6 +347,7 @@ impl<'a> PaperGridUseCase<'a> {
         let violations = find_constraint_violations(&ConstraintCheckInput {
             solution: &output.solution,
             stations: view.stations,
+            reachability: view.reachability,
             balance_ratio: setting.balance,
             priority_tolerance: setting.priority,
             num_clusters: view.num_clusters,

@@ -3,7 +3,7 @@ use crate::domain::{
     DistanceMatrix, Meters, PriorityBuckets, PriorityTier, ReachabilityMap, Station, StationId,
     StationIndex,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 use std::fs;
@@ -30,6 +30,25 @@ const FIELD_LONGITUDE: &str = "longitude";
 const FIELD_STATION_ID: &str = "station id";
 const PRIORITY_TIER_COUNT: usize = 4;
 const DEFAULT_TIER_VALUE: u8 = 4;
+const EXPECTED_ZERO_OR_ONE: &str = "0 or 1";
+const EXPECTED_FINITE_NON_NEGATIVE: &str = "a finite number of at least 0";
+const EXPECTED_NON_NEGATIVE: &str = "a value of at least 0";
+const EXPECTED_ZERO_DIAGONAL: &str = "0 on the diagonal";
+const EXPECTED_ONE_DIAGONAL: &str = "1 on the diagonal";
+
+fn value_out_of_range(
+    file: &Path,
+    field: &str,
+    value: &str,
+    expected: &'static str,
+) -> DataLoadError {
+    DataLoadError::ValueOutOfRange {
+        file: file.to_path_buf(),
+        field: field.to_string(),
+        value: value.to_string(),
+        expected,
+    }
+}
 
 /// Typed failure of instance loading; every variant names the file and the field.
 #[derive(Debug)]
@@ -73,6 +92,26 @@ pub enum DataLoadError {
         file: PathBuf,
         station_id: usize,
     },
+    ValueOutOfRange {
+        file: PathBuf,
+        field: String,
+        value: String,
+        expected: &'static str,
+    },
+    DuplicateStationId {
+        file: PathBuf,
+        station_id: usize,
+    },
+    DistanceNotSymmetric {
+        file: PathBuf,
+        row: usize,
+        column: usize,
+    },
+    DistanceSumTooLarge {
+        file: PathBuf,
+        num_stations: usize,
+        largest_distance: u32,
+    },
 }
 
 impl fmt::Display for DataLoadError {
@@ -111,6 +150,27 @@ impl fmt::Display for DataLoadError {
                 formatter,
                 "geodata file {} has no coordinates for station id {station_id}",
                 file.display()
+            ),
+            Self::ValueOutOfRange { file, field, value, expected } => write!(
+                formatter,
+                "instance file {} field '{field}' is {value}, expected {expected}",
+                file.display()
+            ),
+            Self::DuplicateStationId { file, station_id } => write!(
+                formatter,
+                "instance file {} field '{FIELD_STATIONS}' lists station id {station_id} more than once",
+                file.display()
+            ),
+            Self::DistanceNotSymmetric { file, row, column } => write!(
+                formatter,
+                "instance file {} field '{FIELD_DISTANCES}' is not symmetric at row {row} column {column}",
+                file.display()
+            ),
+            Self::DistanceSumTooLarge { file, num_stations, largest_distance } => write!(
+                formatter,
+                "instance file {} field '{FIELD_DISTANCES}' has largest distance {largest_distance}; {num_stations} stations times it exceeds the {} metres the objective can hold",
+                file.display(),
+                u32::MAX
             ),
         }
     }
@@ -228,8 +288,8 @@ fn parse_geodata(geo_path: &Path) -> Result<HashMap<usize, (f64, f64)>, DataLoad
 #[derive(Debug, Default)]
 struct RawInstance {
     station_ids: Vec<usize>,
-    r_plus: Vec<i32>,
-    r_minus: Vec<i32>,
+    r_plus: Option<Vec<i32>>,
+    r_minus: Option<Vec<i32>>,
     num_clusters: Option<usize>,
     dmax: Option<u32>,
     balance: Option<f64>,
@@ -255,10 +315,18 @@ fn parse_priority_rows(
         });
     }
     let mut priority_rows = Vec::with_capacity(num_stations);
-    for row_text in &rows[..num_stations] {
+    for (row_index, row_text) in rows[..num_stations].iter().enumerate() {
         let values: Vec<i32> = parse_number_list(file, FIELD_PRIORITY_ROWS, row_text)?;
         let mut tier_flags = [0i32; PRIORITY_TIER_COUNT];
         for (tier_index, value) in values.into_iter().take(PRIORITY_TIER_COUNT).enumerate() {
+            if value != 0 && value != 1 {
+                return Err(value_out_of_range(
+                    file,
+                    &format!("{FIELD_PRIORITY_ROWS}[{row_index}][{tier_index}]"),
+                    &value.to_string(),
+                    EXPECTED_ZERO_OR_ONE,
+                ));
+            }
             tier_flags[tier_index] = value;
         }
         priority_rows.push(tier_flags);
@@ -322,9 +390,11 @@ fn parse_raw_instance(file: &Path, content: &str) -> Result<RawInstance, DataLoa
                 raw.station_ids = parse_number_list(file, key, require_value(key)?)?;
                 check_count(file, key, raw.station_ids.len(), MAX_STATIONS)?;
             }
-            FIELD_NET_FLOW_PLUS => raw.r_plus = parse_number_list(file, key, require_value(key)?)?,
+            FIELD_NET_FLOW_PLUS => {
+                raw.r_plus = Some(parse_number_list(file, key, require_value(key)?)?);
+            }
             FIELD_NET_FLOW_MINUS => {
-                raw.r_minus = parse_number_list(file, key, require_value(key)?)?;
+                raw.r_minus = Some(parse_number_list(file, key, require_value(key)?)?);
             }
             FIELD_DISTRICTS => {
                 let count: usize = parse_number(file, key, require_value(key)?)?;
@@ -332,12 +402,32 @@ fn parse_raw_instance(file: &Path, content: &str) -> Result<RawInstance, DataLoa
                 raw.num_clusters = Some(count);
             }
             FIELD_DMAX => raw.dmax = Some(parse_number(file, key, require_value(key)?)?),
-            FIELD_BALANCE => raw.balance = Some(parse_number(file, key, require_value(key)?)?),
+            FIELD_BALANCE => {
+                let balance: f64 = parse_number(file, key, require_value(key)?)?;
+                if !balance.is_finite() || balance < 0.0 {
+                    return Err(value_out_of_range(
+                        file,
+                        key,
+                        &balance.to_string(),
+                        EXPECTED_FINITE_NON_NEGATIVE,
+                    ));
+                }
+                raw.balance = Some(balance);
+            }
             FIELD_PRIORITY_TOLERANCE => {
                 raw.priority_tolerance = Some(parse_number(file, key, require_value(key)?)?);
             }
             FIELD_ALL_PRIORITIES => {
-                raw.all_priorities = parse_number::<i32>(file, key, require_value(key)?)? == 1;
+                let flag: i32 = parse_number(file, key, require_value(key)?)?;
+                if flag != 0 && flag != 1 {
+                    return Err(value_out_of_range(
+                        file,
+                        key,
+                        &flag.to_string(),
+                        EXPECTED_ZERO_OR_ONE,
+                    ));
+                }
+                raw.all_priorities = flag == 1;
             }
             FIELD_DISTANCES | FIELD_CONNECTIVITY | FIELD_PRIORITY_ROWS => {
                 require_value(key)?;
@@ -393,13 +483,131 @@ fn build_stations(
             id: StationId(id),
             lat,
             lon,
-            r_plus: raw.r_plus.get(i).copied().unwrap_or(0),
-            r_minus: raw.r_minus.get(i).copied().unwrap_or(0),
+            r_plus: raw.r_plus.as_ref().map_or(0, |values| values[i]),
+            r_minus: raw.r_minus.as_ref().map_or(0, |values| values[i]),
             priority: PriorityTier::from_u8(tier_value),
             priority_vector,
         });
     }
     Ok(stations)
+}
+
+fn validate_net_flows(
+    file: &Path,
+    field: &str,
+    values: Option<&Vec<i32>>,
+    num_stations: usize,
+) -> Result<(), DataLoadError> {
+    let values = require_matrix(file, field, values)?;
+    if values.len() != num_stations {
+        return Err(DataLoadError::MatrixShape {
+            file: file.to_path_buf(),
+            field: field.to_string(),
+            expected: num_stations,
+            found: values.len(),
+            axis: "values",
+        });
+    }
+    if let Some((position, value)) = values.iter().enumerate().find(|(_, &value)| value < 0) {
+        return Err(value_out_of_range(
+            file,
+            &format!("{field}[{position}]"),
+            &value.to_string(),
+            EXPECTED_NON_NEGATIVE,
+        ));
+    }
+    Ok(())
+}
+
+fn validate_station_ids(file: &Path, station_ids: &[usize]) -> Result<(), DataLoadError> {
+    let mut seen_ids = HashSet::with_capacity(station_ids.len());
+    for &station_id in station_ids {
+        if !seen_ids.insert(station_id) {
+            return Err(DataLoadError::DuplicateStationId {
+                file: file.to_path_buf(),
+                station_id,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_distances(
+    file: &Path,
+    distances: &[u32],
+    num_stations: usize,
+) -> Result<(), DataLoadError> {
+    for row in 0..num_stations {
+        let diagonal = distances[row * num_stations + row];
+        if diagonal != 0 {
+            return Err(value_out_of_range(
+                file,
+                &format!("{FIELD_DISTANCES}[{row}][{row}]"),
+                &diagonal.to_string(),
+                EXPECTED_ZERO_DIAGONAL,
+            ));
+        }
+        for column in (row + 1)..num_stations {
+            if distances[row * num_stations + column] != distances[column * num_stations + row] {
+                return Err(DataLoadError::DistanceNotSymmetric {
+                    file: file.to_path_buf(),
+                    row,
+                    column,
+                });
+            }
+        }
+    }
+    let largest_distance = distances.iter().copied().max().unwrap_or(0);
+    // The objective is stored as u32 metres: every station at the largest distance must still fit.
+    if (num_stations as u64) * u64::from(largest_distance) > u64::from(u32::MAX) {
+        return Err(DataLoadError::DistanceSumTooLarge {
+            file: file.to_path_buf(),
+            num_stations,
+            largest_distance,
+        });
+    }
+    Ok(())
+}
+
+fn validate_connectivity_diagonal(
+    file: &Path,
+    flags: &[bool],
+    num_stations: usize,
+) -> Result<(), DataLoadError> {
+    for row in 0..num_stations {
+        if !flags[row * num_stations + row] {
+            return Err(value_out_of_range(
+                file,
+                &format!("{FIELD_CONNECTIVITY}[{row}][{row}]"),
+                "0",
+                EXPECTED_ONE_DIAGONAL,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Rules that need the whole file: a bad value is named here instead of surfacing as a wrong result later.
+fn validate_instance(file: &Path, raw: &RawInstance) -> Result<(), DataLoadError> {
+    let num_stations = raw.station_ids.len();
+    if let Some(num_clusters) = raw.num_clusters {
+        check_count(file, FIELD_DISTRICTS, num_clusters, num_stations)?;
+    }
+    validate_station_ids(file, &raw.station_ids)?;
+    validate_net_flows(file, FIELD_NET_FLOW_PLUS, raw.r_plus.as_ref(), num_stations)?;
+    validate_net_flows(
+        file,
+        FIELD_NET_FLOW_MINUS,
+        raw.r_minus.as_ref(),
+        num_stations,
+    )?;
+    if let Some(distances) = &raw.distances {
+        validate_distances(file, distances, num_stations)?;
+    }
+    if let Some(flags) = &raw.connectivity {
+        validate_connectivity_diagonal(file, flags, num_stations)?;
+    }
+    Ok(())
 }
 
 fn require_matrix<T>(file: &Path, field: &str, matrix: Option<T>) -> Result<T, DataLoadError> {
@@ -426,6 +634,7 @@ pub fn load_instance_from_files<P1: AsRef<Path>, P2: AsRef<Path>>(
     let distance_values = require_matrix(dat_path, FIELD_DISTANCES, raw.distances.clone())?;
     let connectivity_flags =
         require_matrix(dat_path, FIELD_CONNECTIVITY, raw.connectivity.clone())?;
+    validate_instance(dat_path, &raw)?;
     let stations = build_stations(geo_path, &raw, &parse_geodata(geo_path)?)?;
 
     let distances = DistanceMatrix::new(num_stations, distance_values);

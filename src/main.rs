@@ -1,8 +1,10 @@
 use bss_optimizer::application::ports::{RunRecord, RunRepositoryPort, SpatialClustererPort};
+use bss_optimizer::application::use_cases::benchmark::BenchmarkError;
 use bss_optimizer::application::use_cases::{
     BenchmarkConfig, BenchmarkUseCase, OptimizationConfig, OptimizeDistrictingUseCase,
     OptimizeError, PaperGridConfig, PaperGridUseCase,
 };
+use bss_optimizer::domain::ConstraintViolation;
 use bss_optimizer::infrastructure::clustering::{
     BalancedKMeansClusterer, ManualGridClusterer, NaiveKMeansClusterer,
 };
@@ -19,9 +21,14 @@ use bss_optimizer::presentation::views::{
     print_banner, render_analytics_dashboard, render_benchmark_table, render_districts_table,
     render_runs_list, render_summary_table, render_sweep_table,
 };
-use clap::Parser;
+use clap::parser::ValueSource;
+use clap::{CommandFactory, FromArgMatches};
 use indicatif::{ProgressBar, ProgressStyle};
 use std::time::Duration;
+
+const PAPER_GRID_SUBCOMMAND_NAME: &str = "paper-grid";
+const ARGUMENT_NAME_OUT: &str = "out";
+const ARGUMENT_NAME_README: &str = "readme";
 
 /// Prints the error and exits non-zero, so an infeasible setting never panics.
 fn exit_on_optimize_error<T>(result: Result<T, OptimizeError>) -> T {
@@ -29,6 +36,58 @@ fn exit_on_optimize_error<T>(result: Result<T, OptimizeError>) -> T {
         eprintln!("error: {error}");
         std::process::exit(1);
     })
+}
+
+fn exit_on_benchmark_error<T>(result: Result<T, BenchmarkError>) -> T {
+    result.unwrap_or_else(|error| match error {
+        BenchmarkError::ConstraintViolations { violations } => exit_with_violations(&violations),
+        BenchmarkError::Optimize(optimize_error) => {
+            eprintln!("error: {optimize_error}");
+            std::process::exit(1);
+        }
+    })
+}
+
+fn exit_with_violations(violations: &[ConstraintViolation]) -> ! {
+    eprintln!("Constraint check: {} violation(s)", violations.len());
+    for violation in violations {
+        eprintln!("{violation}");
+    }
+    std::process::exit(1);
+}
+
+fn exit_with_message(message: &str) -> ! {
+    eprintln!("error: {message}");
+    std::process::exit(1);
+}
+
+fn exit_if_cluster_count_exceeds_stations(cluster_count: usize, station_count: usize) {
+    if cluster_count > station_count {
+        exit_with_message(&format!(
+            "--clusters K = {cluster_count} is above the station count {station_count}"
+        ));
+    }
+}
+
+/// Every entry must be a positive whole number; nothing is dropped silently.
+fn parse_sweep_cluster_counts(clusters: &str) -> Vec<usize> {
+    clusters
+        .split(',')
+        .map(|entry| match entry.trim().parse::<usize>() {
+            Ok(count) if count >= 1 => count,
+            _ => exit_with_message(&format!(
+                "--clusters entry '{}' in '{clusters}' is not a whole number of at least 1; expected e.g. -k 8,10,12,15",
+                entry.trim()
+            )),
+        })
+        .collect()
+}
+
+fn was_given_on_command_line(matches: &clap::ArgMatches, argument_name: &str) -> bool {
+    matches
+        .subcommand_matches(PAPER_GRID_SUBCOMMAND_NAME)
+        .and_then(|sub_matches| sub_matches.value_source(argument_name))
+        == Some(ValueSource::CommandLine)
 }
 
 fn exit_on_report_error<T>(result: Result<T, impl std::fmt::Display>) -> T {
@@ -41,7 +100,8 @@ fn exit_on_report_error<T>(result: Result<T, impl std::fmt::Display>) -> T {
 // Reason: CLI dispatch stays one match; Debug on paths keeps the quoted output the CLI prints today.
 #[allow(clippy::too_many_lines, clippy::unnecessary_debug_formatting)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
     match cli.command {
         Commands::Run {
@@ -64,6 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("⚡ Loading instance data from {dat_path:?}...");
             let instance = load_instance_from_files(&dat_path, &geo_path)?;
             let num_clusters = clusters.unwrap_or(instance.num_clusters);
+            exit_if_cluster_count_exceeds_stations(num_clusters, instance.num_stations);
             println!(
                 "✓ Loaded {} stations. Target hubs/districts: {} (fleet size K). Max radius: {}.",
                 instance.num_stations, num_clusters, instance.dmax
@@ -197,14 +258,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if output.constraint_violations.is_empty() {
                 println!("Constraint check: feasible (alpha {balance}, beta {priority})");
             } else {
-                eprintln!(
-                    "Constraint check: {} violation(s)",
-                    output.constraint_violations.len()
-                );
-                for violation in &output.constraint_violations {
-                    eprintln!("{violation}");
-                }
-                std::process::exit(1);
+                exit_with_violations(&output.constraint_violations);
             }
         }
 
@@ -226,21 +280,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             priority,
         } => {
             print_banner();
-            let k_values: Vec<usize> = clusters
-                .split(',')
-                .filter_map(|s| s.trim().parse::<usize>().ok())
-                .filter(|&k| k >= 2)
-                .collect();
-
-            if k_values.is_empty() {
-                eprintln!(
-                    "\x1b[31mError: No valid cluster counts found in '{clusters}'. Expected format e.g. -k 8,10,12,15\x1b[0m"
-                );
-                return Ok(());
-            }
+            let k_values = parse_sweep_cluster_counts(&clusters);
 
             println!("⚡ Loading instance data from {dat_path:?}...");
             let instance = load_instance_from_files(&dat_path, &geo_path)?;
+            for &k in &k_values {
+                exit_if_cluster_count_exceeds_stations(k, instance.num_stations);
+            }
             println!(
                 "⚡ Running parametric sweep across K = {:?} districts ({} stations, max radius {})...",
                 k_values, instance.num_stations, instance.dmax
@@ -283,7 +329,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     neighborhood_size: 3,
                     balance,
                     priority,
-                    allprior: false,
+                    allprior: instance.default_allprior,
                     seed: 42,
                 };
 
@@ -298,6 +344,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
 
                 let output = exit_on_optimize_error(use_case.execute(|_, _, _, _| {}));
+                if !output.constraint_violations.is_empty() {
+                    exit_with_violations(&output.constraint_violations);
+                }
 
                 // Persist run in SQLite
                 let run_record = RunRecord {
@@ -390,7 +439,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
 
             let benchmark_rows =
-                exit_on_optimize_error(benchmark_use_case.execute(&clusterers, runs, iterations));
+                exit_on_benchmark_error(benchmark_use_case.execute(&clusterers, runs, iterations));
             render_benchmark_table(&benchmark_rows);
         }
 
@@ -405,6 +454,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             readme,
         } => {
             // Refusals come before the run so a bad path never costs a full grid.
+            if quick && !was_given_on_command_line(&matches, ARGUMENT_NAME_OUT) {
+                exit_with_message(
+                    "--quick would replace the stored report at the default --out; pass --out explicitly",
+                );
+            }
+            if quick && update_readme && !was_given_on_command_line(&matches, ARGUMENT_NAME_README)
+            {
+                exit_with_message(
+                    "--quick with --update-readme would replace the stored table in the default --readme; pass --readme explicitly",
+                );
+            }
             if !from_file {
                 exit_on_report_error(ensure_out_path_is_writable(&out));
             }

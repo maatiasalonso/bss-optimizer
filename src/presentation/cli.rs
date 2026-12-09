@@ -1,6 +1,54 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
+const MINIMUM_CLUSTER_COUNT: usize = 1;
+
+fn parse_cluster_count(text: &str) -> Result<usize, String> {
+    let count: usize = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("'{text}' is not a whole number"))?;
+    if count < MINIMUM_CLUSTER_COUNT {
+        return Err(format!(
+            "{count} is below the minimum of {MINIMUM_CLUSTER_COUNT}"
+        ));
+    }
+    Ok(count)
+}
+
+fn parse_balance_ratio(text: &str) -> Result<f64, String> {
+    let ratio: f64 = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("'{text}' is not a number"))?;
+    if !ratio.is_finite() || ratio < 0.0 {
+        return Err(format!("{text} is not a finite number of at least 0"));
+    }
+    Ok(ratio)
+}
+
+fn parse_priority_tolerance(text: &str) -> Result<i32, String> {
+    let tolerance: i32 = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("'{text}' is not a whole number"))?;
+    if tolerance < 0 {
+        return Err(format!("{tolerance} is below the minimum of 0"));
+    }
+    Ok(tolerance)
+}
+
+fn parse_solver_time_limit(text: &str) -> Result<f64, String> {
+    let seconds: f64 = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("'{text}' is not a number"))?;
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return Err(format!("{text} is not a finite number above 0"));
+    }
+    Ok(seconds)
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "bss-optimizer")]
 #[command(about = "Districting and hub-location optimizer for bike-sharing systems", long_about = None)]
@@ -52,6 +100,7 @@ pub enum Commands {
         #[arg(
             short = 'k',
             long,
+            value_parser = parse_cluster_count,
             help = "Number of districts / hubs (overrides instance default)"
         )]
         clusters: Option<usize>,
@@ -64,14 +113,15 @@ pub enum Commands {
 
         #[arg(
             long,
+            value_parser = parse_solver_time_limit,
             help = "Optional HiGHS time limit per assignment model, in seconds"
         )]
         solver_time_limit: Option<f64>,
 
-        #[arg(short, long)]
+        #[arg(short, long, value_parser = parse_balance_ratio)]
         balance: Option<f64>,
 
-        #[arg(short, long)]
+        #[arg(short, long, value_parser = parse_priority_tolerance)]
         priority: Option<i32>,
 
         #[arg(long)]
@@ -112,10 +162,10 @@ pub enum Commands {
         #[arg(short, long, default_value_t = 30)]
         iterations: usize,
 
-        #[arg(short, long)]
+        #[arg(short, long, value_parser = parse_balance_ratio)]
         balance: Option<f64>,
 
-        #[arg(short, long)]
+        #[arg(short, long, value_parser = parse_priority_tolerance)]
         priority: Option<i32>,
     },
 
@@ -154,6 +204,7 @@ pub enum Commands {
         #[arg(
             long,
             default_value_t = 10.0,
+            value_parser = parse_solver_time_limit,
             help = "HiGHS time limit per assignment model, in seconds"
         )]
         solver_time_limit: f64,
