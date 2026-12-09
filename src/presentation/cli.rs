@@ -1,7 +1,12 @@
+use crate::application::use_cases::paper_grid::{
+    PAPER_GRID_SOLVER_MIP_GAP, PAPER_GRID_SOLVER_TIME_LIMIT_SECONDS,
+    PAPER_GRID_WALL_CLOCK_CAP_SECONDS,
+};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 const MINIMUM_CLUSTER_COUNT: usize = 1;
+const MINIMUM_STALE_ITERATION_LIMIT: usize = 1;
 
 fn parse_cluster_count(text: &str) -> Result<usize, String> {
     let count: usize = text
@@ -36,6 +41,30 @@ fn parse_priority_tolerance(text: &str) -> Result<i32, String> {
         return Err(format!("{tolerance} is below the minimum of 0"));
     }
     Ok(tolerance)
+}
+
+fn parse_stale_iteration_limit(text: &str) -> Result<usize, String> {
+    let limit: usize = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("'{text}' is not a whole number"))?;
+    if limit < MINIMUM_STALE_ITERATION_LIMIT {
+        return Err(format!(
+            "{limit} is below the minimum of {MINIMUM_STALE_ITERATION_LIMIT} iteration"
+        ));
+    }
+    Ok(limit)
+}
+
+fn parse_solver_mip_gap(text: &str) -> Result<f64, String> {
+    let gap: f64 = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("'{text}' is not a number"))?;
+    if !gap.is_finite() || gap < 0.0 {
+        return Err(format!("{text} is not a finite number at or above 0"));
+    }
+    Ok(gap)
 }
 
 fn parse_solver_time_limit(text: &str) -> Result<f64, String> {
@@ -117,6 +146,20 @@ pub enum Commands {
             help = "Optional HiGHS time limit per assignment model, in seconds"
         )]
         solver_time_limit: Option<f64>,
+
+        #[arg(
+            long,
+            value_parser = parse_solver_mip_gap,
+            help = "Optional relative gap at which HiGHS stops an assignment model (the paper used 0.02)"
+        )]
+        solver_mip_gap: Option<f64>,
+
+        #[arg(
+            long,
+            value_parser = parse_stale_iteration_limit,
+            help = "Stop after this many consecutive iterations without improvement (the paper used a quarter of the iterations)"
+        )]
+        max_stale_iterations: Option<usize>,
 
         #[arg(short, long, value_parser = parse_balance_ratio)]
         balance: Option<f64>,
@@ -203,7 +246,7 @@ pub enum Commands {
 
         #[arg(
             long,
-            default_value_t = 10.0,
+            default_value_t = PAPER_GRID_SOLVER_TIME_LIMIT_SECONDS,
             value_parser = parse_solver_time_limit,
             help = "HiGHS time limit per assignment model, in seconds"
         )]
@@ -211,7 +254,15 @@ pub enum Commands {
 
         #[arg(
             long,
-            default_value_t = 1200,
+            default_value_t = PAPER_GRID_SOLVER_MIP_GAP,
+            value_parser = parse_solver_mip_gap,
+            help = "Relative gap at which HiGHS stops an assignment model"
+        )]
+        solver_mip_gap: f64,
+
+        #[arg(
+            long,
+            default_value_t = PAPER_GRID_WALL_CLOCK_CAP_SECONDS,
             help = "Wall-clock cap for the whole grid, in seconds"
         )]
         wall_clock_cap_seconds: u64,
@@ -245,6 +296,48 @@ mod tests {
                 solver_time_limit, ..
             } => assert_eq!(solver_time_limit, Some(1.5)),
             _ => panic!("expected run command"),
+        }
+    }
+
+    #[test]
+    fn run_accepts_the_stop_rule_of_the_paper() {
+        let cli = Cli::try_parse_from([
+            "bss-optimizer",
+            "run",
+            "--solver-mip-gap",
+            "0.02",
+            "--max-stale-iterations",
+            "75",
+        ])
+        .expect("valid stop rule");
+
+        match cli.command {
+            Commands::Run {
+                solver_mip_gap,
+                max_stale_iterations,
+                ..
+            } => {
+                assert_eq!(solver_mip_gap, Some(0.02));
+                assert_eq!(max_stale_iterations, Some(75));
+            }
+            _ => panic!("expected run command"),
+        }
+    }
+
+    #[test]
+    fn run_refuses_a_gap_or_a_stale_limit_that_cannot_stop_a_search() {
+        for refused_arguments in [
+            ["--solver-mip-gap=-0.1"],
+            ["--solver-mip-gap=NaN"],
+            ["--solver-mip-gap=inf"],
+            ["--max-stale-iterations=0"],
+        ] {
+            let mut arguments = vec!["bss-optimizer", "run"];
+            arguments.extend(refused_arguments);
+            assert!(
+                Cli::try_parse_from(arguments).is_err(),
+                "{refused_arguments:?} must be refused"
+            );
         }
     }
 }

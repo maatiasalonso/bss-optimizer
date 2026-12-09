@@ -8,5 +8,5 @@ pub use optimize::{
 };
 pub use paper_grid::{
     PaperGridConfig, PaperGridEnvironmentPort, PaperGridError, PaperGridInstanceView,
-    PaperGridResults, PaperGridRow, PaperGridStatus, PaperGridUseCase,
+    PaperGridResults, PaperGridRow, PaperGridSolverLimits, PaperGridStatus, PaperGridUseCase,
 };

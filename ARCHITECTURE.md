@@ -117,7 +117,7 @@ The code has one neighbourhood, parameterised by a step size $k \in \{1, 2, 3\}$
 * Up to `neighborhood_size` candidates (CLI `--neighborhood-size`) are produced per step size. Each candidate is evaluated by solving the assignment model; evaluations run in parallel with Rayon. A candidate whose model is infeasible is dropped.
 * Step sizes are tried in order 1, 2, 3. The first step size that finds a candidate better than the best so far ends the iteration; if none improves, the iteration ends without change.
 
-Iterations stop only when the requested count is reached. The paper's additional stop after N/4 iterations without improvement is not implemented ([ADR 0002](docs/adr/0002-deviations-from-the-paper.md)).
+Iterations stop when the requested count is reached or, with `--max-stale-iterations`, after that many consecutive iterations without improvement. The paper stops after N/4 iterations without improvement; `paper-grid` applies that rule and `run` applies it only when the flag is given. An assignment model can also stop at a relative gap between its best solution and its bound (`--solver-mip-gap`); the paper and `paper-grid` use 2 % ([ADR 0001](docs/adr/0001-benchmark-protocol.md)).
 
 ### Parallelism
 Candidates of one step size are evaluated concurrently with Rayon. The solver port must be `Send + Sync`.

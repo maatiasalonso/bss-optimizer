@@ -142,6 +142,7 @@ fn test_sqlite_repository_persistence() {
 
     let config = OptimizationConfig {
         max_iterations: 2,
+        max_stale_iterations: None,
         neighborhood_structure: vec![1],
         neighborhood_size: 1,
         balance: 1.0,

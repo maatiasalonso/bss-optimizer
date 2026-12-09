@@ -112,6 +112,7 @@ impl<'a> BenchmarkUseCase<'a> {
 
                 let config = OptimizationConfig {
                     max_iterations: iterations_per_run,
+                    max_stale_iterations: None,
                     neighborhood_structure: vec![1, 2, 3],
                     neighborhood_size: 3,
                     balance: self.config.balance,

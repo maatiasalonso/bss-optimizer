@@ -47,22 +47,22 @@ cargo run --release -- paper-grid --from-file --update-readme
 `--from-file` re-renders the stored report without running anything. Running `paper-grid` without it re-measures the whole grid and overwrites the stored file; the Runtime column shows how long that takes. See [CONTRIBUTING.md](CONTRIBUTING.md) for when to do that.
 
 <!-- paper-grid:start -->
-Measured 2026-12-08 on macos aarch64 (Apple M1 Pro, 8 cores) with HiGHS via good_lp and bss-optimizer 0.2.0. Seed 42, 20 iterations per cell, neighbourhood size 3, 10 s solver limit per assignment model, 1200 s wall-clock cap for the grid, checked before each cell starts, so a cell that starts before the cap runs to its end. Hardware differs from the paper's, so no speedup ratio is claimed.
+Measured 2026-12-09 on macos aarch64 (Apple M1 Pro, 8 cores) with HiGHS via good_lp and bss-optimizer 0.2.0. Seed 42, at most 300 iterations per cell, stopping after 75 consecutive iterations without improvement, neighbourhood size 3. An assignment model stops at a relative gap of 0.02 or after 10000 s. 43200 s wall-clock cap for the grid, checked before each cell starts, so a cell that starts before the cap runs to its end. Hardware differs from the paper's, so no speedup ratio is claimed.
 
-| Instance | Stations | K | alpha | beta | Status | Feasible | Violations | Initial (m) | Best (m) | Runtime (ms) | Time-limited solves |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| data/PT_V1.dat | 224 | 7 | 0.2 | 5 | solved | yes | 0 | 177346 | 162242 | 34372 | 0 |
-| data/PT_V1.dat | 224 | 7 | 0.2 | 10 | solved | yes | 0 | 176918 | 161848 | 18964 | 0 |
-| data/PT_V1.dat | 224 | 7 | 0.5 | 5 | solved | yes | 0 | 157068 | 138930 | 3669 | 0 |
-| data/PT_V1.dat | 224 | 7 | 0.5 | 10 | solved | yes | 0 | 155612 | 134943 | 3389 | 0 |
-| data/PT_V2.dat | 228 | 7 | 0.2 | 5 | no feasible start | - | - | - | - | - | - |
-| data/PT_V2.dat | 228 | 7 | 0.2 | 10 | no feasible start | - | - | - | - | - | - |
-| data/PT_V2.dat | 228 | 7 | 0.5 | 5 | solved | yes | 0 | 187517 | 166241 | 7400 | 0 |
-| data/PT_V2.dat | 228 | 7 | 0.5 | 10 | solved | yes | 0 | 187517 | 165815 | 6562 | 0 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 5 | solved | yes | 0 | 371070 | 335877 | 399858 | 98 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 10 | solved | yes | 0 | 369700 | 334866 | 421162 | 119 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 5 | solved | yes | 0 | 333416 | 291259 | 77833 | 0 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 10 | solved | yes | 0 | 330161 | 289460 | 39673 | 0 |
+| Instance | Stations | K | alpha | beta | Status | Feasible | Violations | Initial (m) | Best (m) | Iterations run | Runtime (ms) | Time-limited solves |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| data/PT_V1.dat | 224 | 7 | 0.2 | 5 | solved | yes | 0 | 177346 | 157983 | 199 | 398443 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.2 | 10 | solved | yes | 0 | 179534 | 155609 | 202 | 336982 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.5 | 5 | solved | yes | 0 | 157133 | 136621 | 295 | 71429 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.5 | 10 | solved | yes | 0 | 156687 | 132852 | 221 | 45405 | 0 |
+| data/PT_V2.dat | 228 | 7 | 0.2 | 5 | no feasible start | - | - | - | - | - | - | - |
+| data/PT_V2.dat | 228 | 7 | 0.2 | 10 | no feasible start | - | - | - | - | - | - | - |
+| data/PT_V2.dat | 228 | 7 | 0.5 | 5 | solved | yes | 0 | 187517 | 161580 | 300 | 217403 | 0 |
+| data/PT_V2.dat | 228 | 7 | 0.5 | 10 | solved | yes | 0 | 187517 | 160102 | 300 | 114974 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 5 | solved | yes | 0 | 371807 | 322098 | 293 | 1803799 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 10 | solved | yes | 0 | 373744 | 315007 | 300 | 1132870 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 5 | solved | yes | 0 | 336932 | 275111 | 300 | 311421 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 10 | solved | yes | 0 | 336788 | 275954 | 300 | 219627 | 0 |
 <!-- paper-grid:end -->
 
 How to read it:
@@ -70,10 +70,11 @@ How to read it:
 - Every row is checked by an independent constraint checker (`find_constraint_violations` in `src/domain/constraints.rs`). The checker, not the solver, decides the Feasible column. It verifies that each station is in exactly one zone, that there are K non-empty zones, that each hub is in its own zone, that each member is reachable from its hub, and the alpha and beta limits.
 - Beta is checked on priority tier 1 only, because all three instance files set `restrc_allprior` to 0. The stored results are not checked against beta on tiers 2 to 4. The paper states beta for every tier; see [ADR 0002](docs/adr/0002-deviations-from-the-paper.md).
 - 10 of 12 cells are solved and feasible. `data/PT_V2.dat` at alpha 0.2 (beta 5 and beta 10) ends as no feasible start: the initial search tried 2,000 hub sets and found none. This is not a proof of infeasibility. Follow-up: Linear PER-121.
-- N = 20 iterations per cell, the paper used 300 and 600. One seed (42), no statistics over seeds. HiGHS with a 10 s limit per assignment model; the paper used Gurobi 7.5 with a 10,000 s limit.
-- On the 452-station instance at alpha 0.2 (beta 5 and beta 10) some assignment models were stopped at that 10 s limit: 98 solves at beta 5 and 119 at beta 10, per the Time-limited solves column. Those objectives are not proven optimal per candidate. A stopped solve returns the best solution found so far, which depends on machine speed and load, so these two rows may not reproduce on another machine or on another run. All other rows have 0 stopped solves.
-- The Runtime column is the optimisation time of the cell. It leaves out instance loading, clustering and export. The wall-clock cap is checked before each cell starts, so a cell that starts before the cap runs to its end. The runtimes of the 2026-12-08 measurement were recorded on a loaded machine, so they are upper bounds, not clean timings. Objectives and feasibility do not depend on load, except in the two rows with stopped solves.
-- This is not a controlled comparison with the paper. Hardware, solver, language, iteration count and stopping rule differ, and the paper publishes no per-experiment objective or time to set beside ours. No speedup or quality ratio is claimed. Deviations are listed in [docs/adr/0002-deviations-from-the-paper.md](docs/adr/0002-deviations-from-the-paper.md); the protocol is in [docs/adr/0001-benchmark-protocol.md](docs/adr/0001-benchmark-protocol.md).
+- At most 300 iterations per cell, and a cell stops after 75 consecutive iterations without improvement; the paper ran 300 and 600 iterations with the same rule. One seed (42), no statistics over seeds. Each assignment model stops at a relative gap of 0.02 or after 10,000 s, as in the paper. The solver is HiGHS; the paper used Gurobi 7.5.
+- No assignment model was stopped at the time limit in any row, per the Time-limited solves column. Under the gap the objective of a candidate is within 2 % of its optimum, not proven optimal. The Iterations run column shows where the rule of 75 iterations ended a cell early: the four `data/PT_V1.dat` rows and the 452-station row at alpha 0.2 and beta 5. The other solved rows ran all 300.
+- A looser beta does not always give a lower objective: the 452-station instance at alpha 0.5 ends at 275,954 m with beta 10 and at 275,111 m with beta 5. The search is a heuristic and this is one seed.
+- The Runtime column is the optimisation time of the cell. It leaves out instance loading, clustering and export. The wall-clock cap is checked before each cell starts, so a cell that starts before the cap runs to its end. The 2026-12-09 measurement was recorded on a machine under heavy unrelated load, so its runtimes are upper bounds, not clean timings. Objectives and feasibility do not depend on that load, because no solve was stopped at the time limit.
+- This is not a controlled comparison with the paper. Hardware, solver and language differ, the grid runs the lower of the two iteration counts of the paper, and the paper publishes no per-experiment objective or time to set beside ours. No speedup or quality ratio is claimed. Deviations are listed in [docs/adr/0002-deviations-from-the-paper.md](docs/adr/0002-deviations-from-the-paper.md); the protocol is in [docs/adr/0001-benchmark-protocol.md](docs/adr/0001-benchmark-protocol.md).
 
 ---
 
@@ -122,12 +123,20 @@ The binary is `target/release/bss-optimizer`.
 - `--allprior <true|false>`: apply beta to all four priority tiers or to Tier 1 only (default: the instance value).
 - `-s, --seed <N>`: random seed (default: 42).
 - `--solver-time-limit <SECONDS>`: optional HiGHS time limit per assignment model; unlimited by default.
+- `--solver-mip-gap <GAP>`: optional relative gap at which HiGHS stops an assignment model; the paper used 0.02. Unset by default, so HiGHS runs to its own default gap.
+- `--max-stale-iterations <N>`: stop after N consecutive iterations without improvement; the paper used a quarter of the iterations. Unset by default, so every iteration runs.
 - `--geojson-path <PATH>`: GeoJSON export path (default: `districts.geojson`).
 
 A time limit bounds solver work per candidate without changing the constraints, so a result under a limit may not be optimal for that candidate:
 
 ```bash
 ./target/release/bss-optimizer run -k 15 --iterations 1 --solver-time-limit 1
+```
+
+A gap works the same way: a candidate's result is within that gap of its optimum, not proven optimal. One run under the stop rule of the paper, which is also what `paper-grid` uses:
+
+```bash
+./target/release/bss-optimizer run --iterations 300 --max-stale-iterations 75 --solver-mip-gap 0.02 --solver-time-limit 10000
 ```
 
 A setting with no feasible initial hub set ends with a typed error naming alpha, beta, K and the attempts made, and a non-zero exit code.
@@ -155,7 +164,7 @@ Balanced K-Means, naive K-Means and the manual grid over several seeds:
 ```
 
 ### 6. Measure the paper grid (`paper-grid`)
-Re-measures every instance at every (alpha, beta) of the paper, checks each result and stores `benchmarks/paper-grid.json`. Flags: `--out`, `--quick`, `--solver-time-limit`, `--wall-clock-cap-seconds`, `--from-file`, `--update-readme`, `--readme`.
+Re-measures every instance at every (alpha, beta) of the paper, checks each result and stores `benchmarks/paper-grid.json`. Flags: `--out`, `--quick`, `--solver-time-limit`, `--solver-mip-gap`, `--wall-clock-cap-seconds`, `--from-file`, `--update-readme`, `--readme`.
 
 ### 7. Tests
 ```bash

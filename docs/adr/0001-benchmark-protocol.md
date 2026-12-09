@@ -27,32 +27,36 @@ Same as the paper:
   dmax and priorities read from each file;
 - the settings alpha (balance) in {0.2, 0.5} crossed with beta (priority) in {5, 10}: twelve cells;
 - constraints alpha and beta applied to every district, `restrc_allprior` as in the file;
-- a variable-neighbourhood search over hub sets with an exact assignment model per candidate.
+- a variable-neighbourhood search over hub sets with an exact assignment model per candidate;
+- at most N = 300 iterations per cell, the lower of the paper's two values (300 and 600), and the paper's stop after N/4 = 75
+  consecutive iterations without improvement;
+- each assignment model stops at a relative gap of 2 % or after 10,000 s, whichever comes first, as in the paper.
 
 Different, and stated in the report:
 
-- iterations N = 20 (the paper used 300 and 600); this keeps the grid inside the wall-clock cap;
-- neighbourhood size 3 and step sizes 1, 2, 3, the one neighbourhood the code has;
+- one configuration of the paper's factors: N 300, step sizes 1, 2, 3 and neighbourhood size 3; the paper also ran N 600,
+  single step sizes and 9 neighbours;
 - balanced K-Means as the initial partition, one seed (42), no statistics over seeds;
-- HiGHS with a 10 s limit per assignment model instead of Gurobi 7.5 with a 10,000 s limit;
+- HiGHS instead of Gurobi 7.5;
 - connectivity is distance within dmax and `acc` = 1 (see ADR 0002), the paper derives it from dmax;
-- the paper's stop after N/4 iterations without improvement is not implemented.
+- hub swaps stay inside a cluster (see ADR 0002).
 
 ### Parameters
 
 | Parameter | Value |
 |---|---|
 | Seed | 42 |
-| Iterations per cell | 20 |
+| Iterations per cell | at most 300 |
+| Stop without improvement | 75 consecutive iterations (N/4) |
 | Neighbourhood size | 3 |
-| Solver limit per assignment model | 10 s (`--solver-time-limit`) |
-| Wall-clock cap for the grid | 1,200 s (`--wall-clock-cap-seconds`), checked before each cell; a running cell is never interrupted |
+| Solver stop per assignment model | relative gap 0.02 (`--solver-mip-gap`) or 10,000 s (`--solver-time-limit`), whichever comes first |
+| Wall-clock cap for the grid | 14,400 s (`--wall-clock-cap-seconds`), checked before each cell; a running cell is never interrupted |
 | Cell order | PT_V1, PT_V2, then the 452-station instance |
 
 ### Rows
 
 A cell is never left out. Each row records instance, stations, K, dmax, alpha, beta, seed, iterations, neighbourhood
-size, solver limit, status, feasibility from the checker, violation count, largest balance ratio, smallest and largest
+size, solver time limit, solver gap, stale-iteration limit, iterations run, status, feasibility from the checker, violation count, largest balance ratio, smallest and largest
 Tier-1 count per district, initial and best objective in metres, improvements, runtime in ms and the count of assignment solves stopped at the solver limit
 (time-limited solves). Runtime is the optimisation time of the cell and leaves out loading, clustering and export.
 Status is `solved`, `no_feasible_start` (the initial search hit its bound of 2,000 hub sets and returned its typed error)
@@ -81,12 +85,46 @@ Paths are operator input. `--out` is refused when the file exists and has no `"s
 The README is refused unless it contains `<!-- paper-grid:start -->` followed by `<!-- paper-grid:end -->`; only the text
 between them is replaced. No directory is created. Both refusals happen before any run starts.
 
-### Re-measure of 2026-12-08
+### Re-measure of 2026-12-08 (earlier protocol)
+
+This section describes a measurement under the earlier protocol: 20 iterations per cell and a 10 s limit per assignment model.
+The stored file no longer holds these rows.
 
 The grid was measured again on 2026-12-08, after the rule that forces each hub into its own zone (ADR 0002). Objectives of
 some rows changed against the earlier file. The 452-station rows at alpha 0.2 have 98 and 119 time-limited solves, so they
 depend on machine speed and load. The machine was under heavy unrelated load during this measurement (load averages of 42, 54 and 69 over the last 1, 5 and 15 minutes when the run ended, on 8 cores; read with uptime, the stored file has no field for it): the runtime column of this measurement is an upper bound, not a clean timing. Objectives and
 feasibility do not depend on load, except in the rows with time-limited solves.
+
+### Protocol change: the stop rule of the paper
+
+The first stored grids ran 20 iterations per cell with a 10 s limit per assignment model and no gap, so HiGHS ran each model to
+its own default gap. Both values were chosen to keep the grid inside a 20-minute cap; neither came from the paper. On the
+452-station instance at alpha 0.2 that limit stopped many models before they finished.
+
+One side-by-side run decided the change: 452 stations, alpha 0.2, beta 5, 20 iterations, seed 42, same machine, one run each.
+These two runs are not in the stored file.
+
+| Stop rule per assignment model | Runtime | Best objective | Models stopped at the time limit |
+|---|---|---|---|
+| 10 s limit, no gap | 400 s | 335,877 m | 91 |
+| 2 % gap or 10,000 s, the rule of the paper | 42 s | 333,656 m | 0 |
+
+The grid now follows the paper: each model stops at a 2 % gap or after 10,000 s, a cell runs at most 300 iterations and stops
+after 75 consecutive iterations without improvement. The difference in objective between the two runs is one observation, not
+evidence that a gap gives better results: under a gap a candidate is within 2 % of its optimum, not proven optimal.
+
+### Measurement of 2026-12-09
+
+The stored file holds the first grid under this protocol. It ran with `--wall-clock-cap-seconds 43200` and not the default of
+14,400 s, because the machine was under heavy unrelated load; the line above the README table states the cap that was used.
+The whole grid took 4,680 s. Load averages on 8 cores, read with uptime (the stored file has no field for them), were about
+109 when the run started, about 138 at their highest and about 6.5 when it ended. The runtime column is an upper bound, not
+a clean timing. No solve was stopped at the time limit, so objectives and feasibility do not depend on that load.
+
+10 of 12 cells are solved and feasible. `data/PT_V2.dat` at alpha 0.2 has no feasible start, as under the earlier protocol.
+Five cells ended on the rule of 75 iterations before reaching 300. Every solved cell ends at a lower objective than the same
+cell under the earlier protocol, between 1.5 % and 5.9 % lower; the earlier rows ran 20 iterations, so this compares two
+protocols, not two solvers.
 
 ## Refresh
 

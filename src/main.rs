@@ -2,7 +2,7 @@ use bss_optimizer::application::ports::{RunRecord, RunRepositoryPort, SpatialClu
 use bss_optimizer::application::use_cases::benchmark::BenchmarkError;
 use bss_optimizer::application::use_cases::{
     BenchmarkConfig, BenchmarkUseCase, OptimizationConfig, OptimizeDistrictingUseCase,
-    OptimizeError, PaperGridConfig, PaperGridUseCase,
+    OptimizeError, PaperGridConfig, PaperGridRow, PaperGridSolverLimits, PaperGridUseCase,
 };
 use bss_optimizer::domain::ConstraintViolation;
 use bss_optimizer::infrastructure::clustering::{
@@ -54,6 +54,22 @@ fn exit_with_violations(violations: &[ConstraintViolation]) -> ! {
         eprintln!("{violation}");
     }
     std::process::exit(1);
+}
+
+/// One line per finished cell on stderr: a full grid takes long enough that silence reads as a hang.
+fn print_paper_grid_progress(row: &PaperGridRow) {
+    let describe =
+        |value: Option<u64>| value.map_or_else(|| "-".to_string(), |inner| inner.to_string());
+    eprintln!(
+        "cell done: {} alpha {} beta {}: {:?}, best {} m, {} iterations, {} ms",
+        row.instance_file,
+        row.balance_alpha,
+        row.priority_beta,
+        row.status,
+        describe(row.best_objective_m.map(u64::from)),
+        describe(row.iterations_run.map(|count| count as u64)),
+        describe(row.runtime_ms),
+    );
 }
 
 fn exit_with_message(message: &str) -> ! {
@@ -115,6 +131,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             iterations,
             neighborhood_size,
             solver_time_limit,
+            solver_mip_gap,
+            max_stale_iterations,
             balance,
             priority,
             allprior,
@@ -154,10 +172,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &instance.priority_buckets,
                 instance.dmax,
             )
-            .with_time_limit(solver_time_limit);
+            .with_time_limit(solver_time_limit)
+            .with_mip_gap(solver_mip_gap);
 
             let config = OptimizationConfig {
                 max_iterations: iterations,
+                max_stale_iterations,
                 neighborhood_structure: vec![1, 2, 3],
                 neighborhood_size,
                 balance,
@@ -331,6 +351,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 let config = OptimizationConfig {
                     max_iterations: iterations,
+                    max_stale_iterations: None,
                     neighborhood_structure: vec![1, 2, 3],
                     neighborhood_size: 3,
                     balance,
@@ -454,6 +475,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             geo_path,
             quick,
             solver_time_limit,
+            solver_mip_gap,
             wall_clock_cap_seconds,
             from_file,
             update_readme,
@@ -481,17 +503,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let report = if from_file {
                 exit_on_report_error(read_paper_grid_report(&out))
             } else {
+                let solver_limits = PaperGridSolverLimits {
+                    time_limit_seconds: solver_time_limit,
+                    mip_gap: solver_mip_gap,
+                };
                 let config = if quick {
-                    PaperGridConfig::quick_profile(solver_time_limit)
+                    PaperGridConfig::quick_profile(solver_limits)
                 } else {
                     PaperGridConfig::paper_profile(
-                        solver_time_limit,
+                        solver_limits,
                         Duration::from_secs(wall_clock_cap_seconds),
                     )
                 };
                 let environment = HighsPaperGridEnvironment::new(geo_path);
                 let results = PaperGridUseCase::new(&environment, &BalancedKMeansClusterer, config)
-                    .execute()
+                    .execute_with_progress(&mut print_paper_grid_progress)
                     .unwrap_or_else(|error| {
                         eprintln!("error: {error}");
                         std::process::exit(1);
