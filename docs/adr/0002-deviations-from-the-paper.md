@@ -67,7 +67,7 @@ configurable `--neighborhood-size`, 3 in the stored grid.
 A pair of stations is reachable when its distance is at most dmax **and** the instance file's `acc` flag for the pair is 1.
 The paper derives connectivity from dmax. The instance files carry `acc` as well, and it is 0 for 480 pairs of the 452-station
 instance, 326 of them within 2,500 m, so ignoring it would assign stations to hubs the file marks as not connected. Applying
-both honours the file. What `acc` encodes is not established: Linear PER-111 is the spike to confirm it. Until then this is an
+both honours the file. What `acc` encodes is not established, and confirming it is open work. Until then this is an
 interpretation, and results depend on it.
 
 ### Beta target is rounded down
@@ -90,7 +90,7 @@ per row the solves stopped at the time limit: none in the measurement of 2026-12
 ### No feasible start
 The initial search tries 2,000 hub sets and returns a typed error naming alpha, beta, K and the attempts. In the stored grid
 this ends `data/PT_V2.dat` at alpha 0.2 with beta 5 and with beta 10. It is not a proof that those cells are infeasible;
-the paper reports 10 of its 12 cells as feasible. Follow-up: Linear PER-121.
+the paper reports 10 of its 12 cells as feasible.
 
 ## Open point
 
