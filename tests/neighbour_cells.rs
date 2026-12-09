@@ -13,6 +13,7 @@ use std::sync::Mutex;
 
 const CASE_STUDY_INSTANCE_PATH: &str = "data/Ins_PT_452_15.dat";
 const SMALL_INSTANCE_PATH: &str = "data/PT_V1.dat";
+const EAST_HALF_INSTANCE_PATH: &str = "data/PT_V2.dat";
 const GEODATA_PATH: &str = "data/geodata.txt";
 const SEED: u64 = 42;
 const LOOSE_BALANCE: f64 = 0.5;
@@ -21,8 +22,9 @@ const PAPER_MIP_GAP: f64 = 0.02;
 const SWAP_SEARCH_ITERATIONS: usize = 30;
 const FLAT_OBJECTIVE_M: u32 = 1;
 
-/// Read off the hand-made grid: six cells in the north row, three below them, then three rows of two.
-/// Cells that only touch at a corner (9 and 12, for one) are not neighbours.
+/// The neighbour table of the original 2020 implementation for the 15-cell grid, with its zone numbers minus one: six
+/// cells in the north row, three below them, then three rows of two. In those two-cell rows the original also pairs
+/// the cells that touch only at a corner.
 const CASE_STUDY_NEIGHBOURS: [&[usize]; 15] = [
     &[1],
     &[0, 2, 6],
@@ -33,13 +35,40 @@ const CASE_STUDY_NEIGHBOURS: [&[usize]; 15] = [
     &[1, 2, 7, 9],
     &[2, 3, 6, 8, 9, 10],
     &[3, 4, 7, 10],
-    &[6, 7, 10, 11],
-    &[7, 8, 9, 12],
-    &[9, 12, 13],
-    &[10, 11, 14],
-    &[11, 14],
-    &[12, 13],
+    &[6, 7, 10, 11, 12],
+    &[7, 8, 9, 11, 12],
+    &[9, 10, 12, 13, 14],
+    &[9, 10, 11, 13, 14],
+    &[11, 12, 14],
+    &[11, 12, 13],
 ];
+/// Stations per cell under the membership test of the original implementation, recomputed outside this crate.
+const CASE_STUDY_CELL_SIZES: [usize; 15] =
+    [26, 27, 30, 45, 37, 22, 22, 48, 26, 32, 24, 40, 25, 19, 29];
+/// West half: two wide cells in the north row, two in the middle row, then three full-width rows.
+const WEST_HALF_NEIGHBOURS: [&[usize]; 7] = [
+    &[1, 2],
+    &[0, 2, 3],
+    &[0, 1, 3, 4],
+    &[1, 2, 4],
+    &[2, 3, 5],
+    &[4, 6],
+    &[5],
+];
+const WEST_HALF_CELL_SIZES: [usize; 7] = [53, 35, 22, 19, 34, 41, 20];
+/// East half: three cells in the north row, then four rows of one cell.
+const EAST_HALF_NEIGHBOURS: [&[usize]; 7] = [
+    &[1, 3],
+    &[0, 2, 3],
+    &[1],
+    &[0, 1, 4],
+    &[3, 5],
+    &[4, 6],
+    &[5],
+];
+const EAST_HALF_CELL_SIZES: [usize; 7] = [40, 37, 22, 55, 22, 24, 28];
+/// No hand-made grid has this many cells, so the stations get balanced rows.
+const CELL_COUNT_WITHOUT_A_HAND_MADE_GRID: usize = 5;
 
 fn load_instance(path: &str) -> ParsedInstance {
     load_instance_from_files(Path::new(path), Path::new(GEODATA_PATH)).expect("instance must load")
@@ -66,46 +95,75 @@ fn is_in_or_beside(cells: &CellNeighborhood, station: StationIndex, hub: Station
     station_cell == hub_cell || neighbour_positions(cells, hub_cell).contains(&station_cell)
 }
 
-#[test]
-fn case_study_grid_cells_are_neighbours_only_when_they_share_a_side() {
-    let instance = load_instance(CASE_STUDY_INSTANCE_PATH);
+fn assert_grid_matches(
+    instance_path: &str,
+    expected_sizes: &[usize],
+    expected_neighbours: &[&[usize]],
+) {
+    let instance = load_instance(instance_path);
     let cells = lay_cells(&instance);
 
-    assert_eq!(cells.cells().len(), CASE_STUDY_NEIGHBOURS.len());
-    for (cell_position, expected) in CASE_STUDY_NEIGHBOURS.iter().enumerate() {
+    let sizes: Vec<usize> = cells.cells().iter().map(Vec::len).collect();
+    assert_eq!(sizes, expected_sizes, "{instance_path}: stations per cell");
+    for (cell_position, expected) in expected_neighbours.iter().enumerate() {
         assert_eq!(
             neighbour_positions(&cells, cell_position),
             expected.to_vec(),
-            "cell {cell_position}"
+            "{instance_path}: neighbours of cell {cell_position}"
         );
     }
-    assert!(!cells.are_same_or_neighbor_cells(CellIndex(9), CellIndex(12)));
+}
+
+#[test]
+fn case_study_grid_has_the_cells_and_the_neighbour_table_of_the_original_implementation() {
+    assert_grid_matches(
+        CASE_STUDY_INSTANCE_PATH,
+        &CASE_STUDY_CELL_SIZES,
+        &CASE_STUDY_NEIGHBOURS,
+    );
+
+    let cells = lay_cells(&load_instance(CASE_STUDY_INSTANCE_PATH));
+    // Cells 9 and 12 touch only at a corner; the original table pairs them all the same.
+    assert!(cells.are_same_or_neighbor_cells(CellIndex(9), CellIndex(12)));
+    // Cells 3 and 6 are the pair the original leaves out: the north row ends its fourth cell east of the first
+    // cell of the middle row.
+    assert!(!cells.are_same_or_neighbor_cells(CellIndex(3), CellIndex(6)));
+    assert!(!cells.are_same_or_neighbor_cells(CellIndex(5), CellIndex(8)));
     assert!(cells.are_same_or_neighbor_cells(CellIndex(9), CellIndex(9)));
 }
 
 #[test]
-fn grid_for_another_cell_count_gives_cells_of_similar_size_in_rows() {
+fn each_half_instance_gets_its_own_grid_of_the_original_implementation() {
+    assert_grid_matches(
+        SMALL_INSTANCE_PATH,
+        &WEST_HALF_CELL_SIZES,
+        &WEST_HALF_NEIGHBOURS,
+    );
+    assert_grid_matches(
+        EAST_HALF_INSTANCE_PATH,
+        &EAST_HALF_CELL_SIZES,
+        &EAST_HALF_NEIGHBOURS,
+    );
+}
+
+#[test]
+fn stations_without_a_hand_made_grid_get_cells_of_similar_size_in_rows() {
     let instance = load_instance(SMALL_INSTANCE_PATH);
-    let cells = lay_cells(&instance);
+    let cells = PaperCellGrid
+        .cell_neighborhood(&instance.stations, CELL_COUNT_WITHOUT_A_HAND_MADE_GRID)
+        .expect("balanced rows cover any set of stations");
 
     let sizes: Vec<usize> = cells.cells().iter().map(Vec::len).collect();
-    assert_eq!(sizes.len(), instance.num_clusters);
+    assert_eq!(sizes.len(), CELL_COUNT_WITHOUT_A_HAND_MADE_GRID);
     assert_eq!(sizes.iter().sum::<usize>(), instance.stations.len());
     let (smallest, largest) = (sizes.iter().min().unwrap(), sizes.iter().max().unwrap());
     assert!(largest - smallest <= 1, "cell sizes: {sizes:?}");
 
-    // Seven cells make rows of three, two and two, from south to north.
-    for (west, east) in [(0, 1), (1, 2), (3, 4), (5, 6)] {
+    // Five cells make a row of three and a row of two, from south to north.
+    for (west, east) in [(0, 1), (1, 2), (3, 4)] {
         assert!(cells.are_same_or_neighbor_cells(CellIndex(west), CellIndex(east)));
     }
-    for south in 0..3 {
-        for north in 5..7 {
-            assert!(
-                !cells.are_same_or_neighbor_cells(CellIndex(south), CellIndex(north)),
-                "cells {south} and {north} are two rows apart"
-            );
-        }
-    }
+    assert!(!cells.are_same_or_neighbor_cells(CellIndex(0), CellIndex(2)));
     for left in 0..sizes.len() {
         for right in 0..sizes.len() {
             assert_eq!(

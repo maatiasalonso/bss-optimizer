@@ -116,10 +116,10 @@ We are actively seeking contributions in the following areas:
 
 ## 5. Keeping the numbers true
 
-Every number in the README comes from `benchmarks/paper-grid.json` or from the paper's tables, with its source named. A paper number that could not be extracted reads "not extracted".
+Every number in the README comes from `benchmarks/paper-grid.json`, from `benchmarks/original-2020-baseline.json` (the runs of the original 2020 implementation, a record that is never re-measured) or from the paper's tables, with its source named. A paper number that could not be extracted reads "not extracted".
 
-* **Owner**: the repository owner owns `benchmarks/paper-grid.json` and the gates (the CI checks and the branch protection on `master`). Contributors do not edit the stored file by hand.
-* **The single refresh command** (runs the whole grid, writes the report and rewrites the README table between the `paper-grid:start` and `paper-grid:end` markers):
+* **Owner**: the repository owner owns `benchmarks/paper-grid.json` and the gates (the CI checks and the branch protection on `master`). Contributors do not edit the stored files by hand.
+* **The single refresh command** (runs the whole grid, writes the report and rewrites the README table between the `paper-grid:start` and `paper-grid:end` markers and the comparison between the `original-baseline:start` and `original-baseline:end` markers):
   ```bash
   cargo build --release
   ./target/release/bss-optimizer paper-grid --update-readme

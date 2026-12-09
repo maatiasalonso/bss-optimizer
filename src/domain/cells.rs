@@ -55,7 +55,7 @@ impl std::fmt::Display for CellNeighborhoodError {
 
 impl std::error::Error for CellNeighborhoodError {}
 
-/// The grid cells of the paper: a partition of the stations and, for each cell, the cells that share a side with it.
+/// The grid cells of the paper: a partition of the stations and, for each cell, the cells that are its neighbours.
 /// The paper allows a station to go only to a hub of its own cell or of a neighbouring cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CellNeighborhood {
@@ -154,7 +154,7 @@ impl CellNeighborhood {
         }
     }
 
-    /// Cells that share a side with `cell`, without the cell itself.
+    /// The neighbours of `cell`, without the cell itself.
     #[must_use]
     pub fn neighbor_cells_of(&self, cell: CellIndex) -> Vec<CellIndex> {
         (0..self.cells.len())

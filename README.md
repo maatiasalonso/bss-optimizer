@@ -51,44 +51,74 @@ Measured 2026-12-09 on macos aarch64 (Apple M1 Pro, 8 cores) with HiGHS via good
 
 | Instance | Stations | K | alpha | beta | Allocation | Status | Feasible | Violations | Initial (m) | Best (m) | Iterations run | Runtime (ms) | Time-limited solves |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| data/PT_V1.dat | 224 | 7 | 0.2 | 5 | free | solved | yes | 0 | 177346 | 157983 | 199 | 130798 | 0 |
-| data/PT_V1.dat | 224 | 7 | 0.2 | 5 | neighbour cells | solved | yes | 0 | 199013 | 158672 | 300 | 161239 | 0 |
-| data/PT_V1.dat | 224 | 7 | 0.2 | 10 | free | solved | yes | 0 | 179534 | 155609 | 202 | 114492 | 0 |
-| data/PT_V1.dat | 224 | 7 | 0.2 | 10 | neighbour cells | solved | yes | 0 | 193755 | 157089 | 284 | 151594 | 0 |
-| data/PT_V1.dat | 224 | 7 | 0.5 | 5 | free | solved | yes | 0 | 157133 | 136621 | 295 | 40775 | 0 |
-| data/PT_V1.dat | 224 | 7 | 0.5 | 5 | neighbour cells | solved | yes | 0 | 177808 | 138162 | 215 | 19482 | 0 |
-| data/PT_V1.dat | 224 | 7 | 0.5 | 10 | free | solved | yes | 0 | 156687 | 132852 | 221 | 18903 | 0 |
-| data/PT_V1.dat | 224 | 7 | 0.5 | 10 | neighbour cells | solved | yes | 0 | 176326 | 135433 | 266 | 38906 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.2 | 5 | free | solved | yes | 0 | 177346 | 157983 | 199 | 168458 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.2 | 5 | neighbour cells | solved | yes | 0 | 209985 | 159110 | 300 | 136921 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.2 | 10 | free | solved | yes | 0 | 179534 | 155609 | 202 | 153936 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.2 | 10 | neighbour cells | solved | yes | 0 | 204715 | 155865 | 300 | 195802 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.5 | 5 | free | solved | yes | 0 | 157133 | 136621 | 295 | 44091 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.5 | 5 | neighbour cells | solved | yes | 0 | 191022 | 138772 | 266 | 36316 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.5 | 10 | free | solved | yes | 0 | 156687 | 132852 | 221 | 18485 | 0 |
+| data/PT_V1.dat | 224 | 7 | 0.5 | 10 | neighbour cells | solved | yes | 0 | 179293 | 134884 | 188 | 32117 | 0 |
 | data/PT_V2.dat | 228 | 7 | 0.2 | 5 | free | no feasible start | - | - | - | - | - | - | - |
 | data/PT_V2.dat | 228 | 7 | 0.2 | 5 | neighbour cells | no feasible start | - | - | - | - | - | - | - |
 | data/PT_V2.dat | 228 | 7 | 0.2 | 10 | free | no feasible start | - | - | - | - | - | - | - |
 | data/PT_V2.dat | 228 | 7 | 0.2 | 10 | neighbour cells | no feasible start | - | - | - | - | - | - | - |
-| data/PT_V2.dat | 228 | 7 | 0.5 | 5 | free | solved | yes | 0 | 187517 | 161580 | 300 | 62985 | 0 |
-| data/PT_V2.dat | 228 | 7 | 0.5 | 5 | neighbour cells | solved | yes | 0 | 198125 | 162383 | 138 | 9043 | 0 |
-| data/PT_V2.dat | 228 | 7 | 0.5 | 10 | free | solved | yes | 0 | 187517 | 160102 | 300 | 65468 | 0 |
-| data/PT_V2.dat | 228 | 7 | 0.5 | 10 | neighbour cells | solved | yes | 0 | 198012 | 161428 | 207 | 15785 | 0 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 5 | free | solved | yes | 0 | 371807 | 322098 | 293 | 1031793 | 0 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 5 | neighbour cells | solved | yes | 0 | 387542 | 326335 | 300 | 891174 | 0 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 10 | free | solved | yes | 0 | 373744 | 315007 | 300 | 901458 | 0 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 10 | neighbour cells | solved | yes | 0 | 385967 | 325439 | 300 | 872120 | 0 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 5 | free | solved | yes | 0 | 336932 | 275111 | 300 | 329599 | 0 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 5 | neighbour cells | solved | yes | 0 | 347100 | 273871 | 300 | 222110 | 0 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 10 | free | solved | yes | 0 | 336788 | 275954 | 300 | 255505 | 0 |
-| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 10 | neighbour cells | solved | yes | 0 | 346009 | 277797 | 300 | 197601 | 0 |
+| data/PT_V2.dat | 228 | 7 | 0.5 | 5 | free | solved | yes | 0 | 187517 | 161580 | 300 | 180083 | 0 |
+| data/PT_V2.dat | 228 | 7 | 0.5 | 5 | neighbour cells | solved | yes | 0 | 201810 | 162460 | 300 | 32299 | 0 |
+| data/PT_V2.dat | 228 | 7 | 0.5 | 10 | free | solved | yes | 0 | 187517 | 160102 | 300 | 85082 | 0 |
+| data/PT_V2.dat | 228 | 7 | 0.5 | 10 | neighbour cells | solved | yes | 0 | 201221 | 166492 | 300 | 26455 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 5 | free | solved | yes | 0 | 371807 | 322098 | 293 | 1189945 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 5 | neighbour cells | solved | yes | 0 | 382794 | 322212 | 300 | 1249796 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 10 | free | solved | yes | 0 | 373744 | 315007 | 300 | 1206114 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.2 | 10 | neighbour cells | solved | yes | 0 | 380175 | 324816 | 300 | 1136712 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 5 | free | solved | yes | 0 | 336932 | 275111 | 300 | 434191 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 5 | neighbour cells | solved | yes | 0 | 346145 | 279669 | 249 | 175619 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 10 | free | solved | yes | 0 | 336788 | 275954 | 300 | 290946 | 0 |
+| data/Ins_PT_452_15.dat | 452 | 15 | 0.5 | 10 | neighbour cells | solved | yes | 0 | 344819 | 273393 | 300 | 305555 | 0 |
 <!-- paper-grid:end -->
 
 How to read it:
 
 - Every row is checked by an independent constraint checker (`find_constraint_violations` in `src/domain/constraints.rs`). The checker, not the solver, decides the Feasible column. It verifies that each station is in exactly one zone, that there are K non-empty zones, that each hub is in its own zone, that each member is reachable from its hub, and the alpha and beta limits. On the neighbour-cell rows it also verifies that each member is in the grid cell of its hub or in a cell beside it.
 - Beta is checked on priority tier 1 only, because all three instance files set `restrc_allprior` to 0. The stored results are not checked against beta on tiers 2 to 4. The paper states beta for every tier; see [ADR 0002](docs/adr/0002-deviations-from-the-paper.md).
-- 20 of 24 rows are solved and feasible. `data/PT_V2.dat` at alpha 0.2 (beta 5 and beta 10) ends as no feasible start under both allocation rules: the initial search tried 2,000 hub sets and found none. This is not a proof of infeasibility. Follow-up: Linear PER-121.
-- Each setting has two rows. Free: a station may go to any hub within reach; the search starts from balanced K-Means groups and swaps a hub inside its group. Neighbour cells: the grid-cell rule of the paper, where a station goes only to a hub in its own grid cell or in a cell beside it, and a hub swap stays within those cells. The paper shows its grid only as a figure, so the grid used here is the paper's by assumption; see [ADR 0002](docs/adr/0002-deviations-from-the-paper.md).
-- On the 10 settings solved under both rules, the neighbour-cell rows end at a higher objective than the free rows in 9, by 0.4 % to 3.3 %, and at a lower one in 1 (452 stations, alpha 0.5, beta 5: 273,871 m against 275,111 m). Their runtime is lower in 7 of the 10. This compares two modes of this code with one seed. The free rows are not the paper's algorithm without its grid, so the table does not test the paper's statement that the grid improves objective and running time.
+- 20 of 24 rows are solved and feasible. `data/PT_V2.dat` at alpha 0.2 (beta 5 and beta 10) ends as no feasible start under both allocation rules: the initial search tried 2,000 hub sets and found none. This is not a proof of infeasibility. The result files of the original implementation hold no run of that instance at alpha 0.2 either. Follow-up: Linear PER-121.
+- Each setting has two rows. Free: a station may go to any hub within reach; the search starts from balanced K-Means groups and swaps a hub inside its group. Neighbour cells: the grid-cell rule of the paper, where a station goes only to a hub in its own grid cell or in a cell beside it, and a hub swap stays within those cells. The paper shows its grid only as a figure; the grids and the neighbour tables used here are those of the original 2020 implementation, read from its code. See [ADR 0002](docs/adr/0002-deviations-from-the-paper.md).
+- On the 10 settings solved under both rules, the neighbour-cell rows end at a higher objective than the free rows in 9, by 0.04 % to 4.0 %, and at a lower one in 1 (452 stations, alpha 0.5, beta 10: 273,393 m against 275,954 m). Their runtime is lower in 6 of the 10. This compares two modes of this code with one seed. The free rows are not the paper's algorithm without its grid, so the table does not test the paper's statement that the grid improves objective and running time.
 - At most 300 iterations per cell, and a cell stops after 75 consecutive iterations without improvement; the paper ran 300 and 600 iterations with the same rule. One seed (42), no statistics over seeds. Each assignment model stops at a relative gap of 0.02 or after 10,000 s, as in the paper. The solver is HiGHS; the paper used Gurobi 7.5.
-- No assignment model was stopped at the time limit in any row, per the Time-limited solves column. Under the gap the objective of a candidate is within 2 % of its optimum, not proven optimal. The Iterations run column shows where the rule of 75 iterations ended a cell before 300: 10 of the 20 solved rows.
-- A looser beta does not always give a lower objective: on the 452-station instance at alpha 0.5, beta 10 ends above beta 5 under both rules (free: 275,954 m against 275,111 m; neighbour cells: 277,797 m against 273,871 m). The search is a heuristic and this is one seed.
-- The Runtime column is the optimisation time of the cell. It leaves out instance loading, clustering and export. The wall-clock cap is checked before each cell starts, so a cell that starts before the cap runs to its end. The machine was not idle during the 2026-12-09 measurement (load averages of 5.9 before the start and 8.8 after the end on 8 cores; the run itself keeps 8 threads busy), so its runtimes are upper bounds, not clean timings. Objectives and feasibility do not depend on that load, because no solve was stopped at the time limit: the free rows end at the same objectives as an earlier measurement taken under a much heavier load.
-- This is not a controlled comparison with the paper. Hardware, solver and language differ, the grid runs the lower of the two iteration counts of the paper, and the paper publishes no per-experiment objective or time to set beside ours. No speedup or quality ratio is claimed. Deviations are listed in [docs/adr/0002-deviations-from-the-paper.md](docs/adr/0002-deviations-from-the-paper.md); the protocol is in [docs/adr/0001-benchmark-protocol.md](docs/adr/0001-benchmark-protocol.md).
+- No assignment model was stopped at the time limit in any row, per the Time-limited solves column. Under the gap the objective of a candidate is within 2 % of its optimum, not proven optimal. The Iterations run column shows where the rule of 75 iterations ended a cell before 300: 8 of the 20 solved rows.
+- A looser beta does not always give a lower objective. Beta 10 ends above beta 5 under the free rule on the 452-station instance at alpha 0.5 (275,954 m against 275,111 m), and under the neighbour-cell rule on `data/PT_V2.dat` at alpha 0.5 (166,492 m against 162,460 m) and on the 452-station instance at alpha 0.2 (324,816 m against 322,212 m). The search is a heuristic and this is one seed.
+- The Runtime column is the optimisation time of the cell. It leaves out instance loading, clustering and export. The wall-clock cap is checked before each cell starts, so a cell that starts before the cap runs to its end. The machine was not idle during the 2026-12-09 measurement (load averages of 31.8 before the start and 5.9 after the end on 8 cores; the run itself keeps 8 threads busy), so its runtimes are upper bounds, not clean timings. Objectives and feasibility do not depend on that load, because no solve was stopped at the time limit: the free rows end at the same objectives, after the same number of iterations, as in two earlier measurements taken under other loads.
+- This is not a controlled comparison with the paper. Hardware, solver and language differ, the grid runs the lower of the two iteration counts of the paper, and the paper publishes no per-experiment objective or time. The runs of the original implementation give both; the next section sets them beside ours. No speedup or quality ratio is claimed. Deviations are listed in [docs/adr/0002-deviations-from-the-paper.md](docs/adr/0002-deviations-from-the-paper.md); the protocol is in [docs/adr/0001-benchmark-protocol.md](docs/adr/0001-benchmark-protocol.md).
+
+### What the original implementation measured
+
+The method was first implemented in 2020, in Julia with Gurobi. The result files of that implementation give what the paper does not print: an objective and a computing time for each run. They are stored in [benchmarks/original-2020-baseline.json](benchmarks/original-2020-baseline.json), and the table below sets them beside the rows above. It is rendered by `paper-grid --update-readme`, never edited by hand.
+
+<!-- original-baseline:start -->
+Original: one run per setting of the 2020 implementation (rVNS in Julia, assignment models solved by Gurobi with its default parameters), with 8 threads, at most 300 iterations, steps 1, 2, 3 and 3 neighbours per step. The stored file holds 195 runs of it. This repository: the rows of the table above. The machines, the solvers and the stop rule of an assignment model differ, so the numbers stand side by side and no ratio is derived from them.
+
+| Instance | Stations | alpha | beta | Original best (m) | Original runtime (s) | Neighbour cells best (m) | Neighbour cells runtime (s) | Free best (m) | Free runtime (s) |
+|---|---|---|---|---|---|---|---|---|---|
+| data/PT_V1.dat | 224 | 0.2 | 5 | 161748 | 700 | 159110 | 137 | 157983 | 168 |
+| data/PT_V1.dat | 224 | 0.2 | 10 | 160750 | 680 | 155865 | 196 | 155609 | 154 |
+| data/PT_V1.dat | 224 | 0.5 | 5 | 140338 | 317 | 138772 | 36 | 136621 | 44 |
+| data/PT_V1.dat | 224 | 0.5 | 10 | 138834 | 312 | 134884 | 32 | 132852 | 18 |
+| data/PT_V2.dat | 228 | 0.2 | 5 | - | - | - | - | - | - |
+| data/PT_V2.dat | 228 | 0.2 | 10 | - | - | - | - | - | - |
+| data/PT_V2.dat | 228 | 0.5 | 5 | 165060 | 389 | 162460 | 32 | 161580 | 180 |
+| data/PT_V2.dat | 228 | 0.5 | 10 | 166551 | 235 | 166492 | 26 | 160102 | 85 |
+| data/Ins_PT_452_15.dat | 452 | 0.2 | 5 | 311514 | 8873 | 322212 | 1250 | 322098 | 1190 |
+| data/Ins_PT_452_15.dat | 452 | 0.2 | 10 | 311809 | 32317 | 324816 | 1137 | 315007 | 1206 |
+| data/Ins_PT_452_15.dat | 452 | 0.5 | 5 | 272794 | 3070 | 279669 | 176 | 275111 | 434 |
+| data/Ins_PT_452_15.dat | 452 | 0.5 | 10 | 267415 | 2954 | 273393 | 306 | 275954 | 291 |
+<!-- original-baseline:end -->
+
+How to read it:
+
+- A `-` means there is no number. The result files of the original hold no run of `data/PT_V2.dat` at alpha 0.2, and this repository finds no feasible start there.
+- Objective: on the six settings of the two half instances, the neighbour-cell row ends at a lower objective than the original run. On the four settings of the 452-station instance, the original run ends lower.
+- The table cannot tell the causes apart. The original solved each assignment model with the default parameters of Gurobi, and this repository stops HiGHS at a gap of 2 %. The model here forces a hub into its own zone, and the model of the original does not. A hub swap of the original draws the new hub from the cell of the old hub, and here also from the cells beside it. Each side is one run.
+- Runtime: the original recorded the longer time in all 10 settings. Its result files name no machine and ours was under load, so this is not a statement about the speed of either code on equal hardware.
 
 ---
 

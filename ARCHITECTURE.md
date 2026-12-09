@@ -122,13 +122,13 @@ The code has one neighbourhood, parameterised by a step size $k \in \{1, 2, 3\}$
 Iterations stop when the requested count is reached or, with `--max-stale-iterations`, after that many consecutive iterations without improvement. The paper stops after N/4 iterations without improvement; `paper-grid` applies that rule and `run` applies it only when the flag is given. An assignment model can also stop at a relative gap between its best solution and its bound (`--solver-mip-gap`); the paper and `paper-grid` use 2 % ([ADR 0001](docs/adr/0001-benchmark-protocol.md)).
 
 ### The neighbour-cell rule of the paper
-With `run --neighbor-cells`, and on the neighbour-cell rows of `paper-grid`, the search follows the grid-cell rule of the paper. A grid with K cells is laid over the stations (`PaperCellGrid`, behind `CellLayoutPort`), and two cells are neighbours when they share a side or a part of one. The rule changes three things:
+With `run --neighbor-cells`, and on the neighbour-cell rows of `paper-grid`, the search follows the grid-cell rule of the paper. A grid with K cells is laid over the stations (`PaperCellGrid`, behind `CellLayoutPort`), with a table of which cells are neighbours. The rule changes three things:
 
 * The groups of the initial partition are the grid cells.
 * A hub is swapped for a station of its own cell or of a neighbouring cell, so a hub can move to the cell beside it.
 * A station may be assigned only to a hub in its own cell or in a neighbouring cell. The reachability map is narrowed to those pairs once (`ReachabilityMap::restricted_to_neighbor_cells`), so the assignment model has no variable for any other pair, and the checker reports a station outside them.
 
-Which grid is used, and what about it is assumed, is in [ADR 0002](docs/adr/0002-deviations-from-the-paper.md).
+Which grid is used, and where it comes from, is in [ADR 0002](docs/adr/0002-deviations-from-the-paper.md).
 
 ### Parallelism
 Candidates of one step size are evaluated concurrently with Rayon. The solver port must be `Send + Sync`.

@@ -29,14 +29,23 @@ cell, a hub is swapped for a station of its cell or of a cell beside it, the ass
 the same or in neighbouring cells, and the checker reports any station outside them. It is an option. Without it the search
 runs as described under Differs.
 
-The paper shows its grid as a figure (Figure 2b) and prints no coordinates, so two points are ours:
+The paper shows its grid as a figure (Figure 2b) and prints no coordinates. The grids here are those of the original 2020
+implementation of the method, read from its code:
 
-- With 15 cells the grid is the hand-made one this code base already had in `src/infrastructure/clustering/grid.rs`: six cells
-  in the north row, three below them, then three rows of two. It is assumed, not confirmed, to be the grid of that figure.
-- For any other cell count no grid is published. The code cuts the stations into rows from south to north and each row into
-  cells from west to east, so that every cell holds about the same number of stations. PT_V1 and PT_V2 (K 7) use this grid.
-  A grid of equal boxes over the bounding box was tried first: it left cells with a single station, and no setting of PT_V1
-  or PT_V2 had a feasible start on it.
+- Each instance of the case study has a hand-made grid: 15 cells for the 452-station instance (six cells in the north row,
+  three below them, then three rows of two), 7 for PT_V1 and 7 for PT_V2. The box edges, and the test that puts a station in
+  a box, are the original's. `PaperCellGrid` picks the grid with the asked number of cells that holds every station.
+- Which cells are neighbours is the table of the original, written out in `src/infrastructure/clustering/paper_cells.rs`. It
+  is not derived from the boxes: in the rows of two cells the original also pairs the cells that touch only at a corner,
+  which is wider than the wording of the paper (a shared side or a part of one).
+- Any other set of stations has no published grid. The code cuts the stations into rows from south to north and each row
+  into cells from west to east, so that every cell holds about the same number of stations.
+
+One point follows the paper and not the original code: under the rule a hub may be swapped for a station of its own cell or
+of a neighbouring cell, as the paper states. The original draws the new hub from the cell of the old hub only.
+
+An earlier version of this code used balanced rows for PT_V1 and PT_V2 and derived the neighbours of the 15-cell grid from
+shared sides, because the original code had not been read yet. ADR 0001 describes the measurement taken with it.
 
 ## Differs
 
@@ -65,7 +74,7 @@ interpretation, and results depend on it.
 The code takes the target for beta as floor(total / K) of a tier, where the paper's constraint uses total / K. With whole station counts the two differ only at the lower bound of the limit. In every stored row that lower bound is below zero, so the change alters no stored result.
 
 ### A hub is forced into its own zone
-The assignment model and the checker require each hub to be a member of its own zone. The paper's printed model does not require it. Reason: a hub that sits in another zone has no district of its own to represent. Results were measured again after this rule (ADR 0001).
+The assignment model and the checker require each hub to be a member of its own zone. The paper's printed model does not require it, and neither does the model of the original code. Reason: a hub that sits in another zone has no district of its own to represent. Results were measured again after this rule (ADR 0001).
 
 ### Beta covers tier 1 only
 All three instance files set `restrc_allprior` to 0, so beta is applied to priority tier 1 only and the stored results are not checked against beta on tiers 2 to 4. The paper states beta for every tier. The code can apply it to all four tiers (`--allprior true`); no stored row does.
@@ -74,7 +83,8 @@ All three instance files set `restrc_allprior` to 0, so beta is applied to prior
 HiGHS replaces Gurobi 7.5. The stop rules of the search and of each assignment model are those of the paper (see Follows the
 paper). The stored grid runs at most 300 iterations per cell, the lower of the two counts of the paper (300 and 600), with one
 seed (42). Hardware differs, and the paper prints no per-experiment objective or runtime, so no speedup or quality ratio is
-claimed. Under the gap the objective of a candidate is within 2 % of its optimum, not proven optimal. The stored file counts
+claimed. The code of the original implementation sets neither a gap nor a time limit for Gurobi, so its stored runs
+(`benchmarks/original-2020-baseline.json`) solved every assignment model with the default parameters of that solver. Under the gap the objective of a candidate is within 2 % of its optimum, not proven optimal. The stored file counts
 per row the solves stopped at the time limit: none in the measurement of 2026-12-09.
 
 ### No feasible start
@@ -92,3 +102,6 @@ The paper prints its objective as the largest pairwise distance inside a zone, b
 - Stored results describe this implementation, not the paper's algorithm.
 - The stored grid holds every setting under both allocation rules, so the effect of the neighbour-cell rule on this
   implementation can be read from one file. It says nothing about the paper's own results.
+- The runs of the original implementation are stored in `benchmarks/original-2020-baseline.json` and set beside the grid
+  in the README. They are the only objectives and computing times per run of the method at hand, since the paper prints
+  none. The machines, the solvers and the deviations above differ between the two, so no ratio is derived.

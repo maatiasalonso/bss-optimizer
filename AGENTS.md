@@ -75,7 +75,7 @@ To prevent the "Primitive Obsession" code smell, the codebase uses strongly-type
 | `ReachabilityMap` | Sparse Map | Pre-indexes which stations are within $d_{\max}$ for each station. |
 | `PriorityBuckets` | Sparse Buckets | Pre-indexes station indices by priority tier for $O(1)$ constraint construction. |
 | `CellIndex` | `usize` | 0-based index of a grid cell ($0 \le c < K$). Cannot be confused with a station index. |
-| `CellNeighborhood` | Partition + flags | The grid cells of the paper: the cell of each station and which cells share a side. |
+| `CellNeighborhood` | Partition + flags | The grid cells of the paper: the cell of each station and which cells are neighbours. |
 
 ### Forbidden Patterns
 * ❌ **DO NOT** use 3-level dense nested loops (`for l in ... for k in ... for i in ...`). Always use `ReachabilityMap` and `PriorityBuckets`.

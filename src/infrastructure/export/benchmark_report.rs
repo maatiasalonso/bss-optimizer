@@ -1,3 +1,4 @@
+use super::original_baseline::{BASELINE_END_MARKER, BASELINE_START_MARKER};
 use crate::application::ports::{AssignmentSolverPort, CellLayoutPort};
 use crate::application::use_cases::paper_grid::{
     PaperGridCellRule, PaperGridEnvironmentPort, PaperGridError, PaperGridInstanceView,
@@ -91,6 +92,8 @@ pub enum BenchmarkReportError {
     NotAReport { path: PathBuf, reason: String },
     OutputDirectoryMissing { path: PathBuf },
     ReadmeMissingMarkers { path: PathBuf },
+    NotABaseline { path: PathBuf, reason: String },
+    ReadmeHalfBaselineBlock { path: PathBuf },
     Io { path: PathBuf, reason: String },
 }
 
@@ -117,6 +120,16 @@ impl std::fmt::Display for BenchmarkReportError {
                 "refusing to edit {}: it must contain {README_START_MARKER} followed by {README_END_MARKER}",
                 path.display()
             ),
+            Self::NotABaseline { path, reason } => write!(
+                f,
+                "{} is not a readable baseline of the original implementation: {reason}",
+                path.display()
+            ),
+            Self::ReadmeHalfBaselineBlock { path } => write!(
+                f,
+                "refusing to edit {}: it holds only one of {BASELINE_START_MARKER} and {BASELINE_END_MARKER}, or holds them out of order",
+                path.display()
+            ),
             Self::Io { path, reason } => {
                 write!(f, "paper-grid I/O failure on {}: {reason}", path.display())
             }
@@ -126,7 +139,7 @@ impl std::fmt::Display for BenchmarkReportError {
 
 impl std::error::Error for BenchmarkReportError {}
 
-fn io_error(path: &Path, error: &std::io::Error) -> BenchmarkReportError {
+pub(super) fn io_error(path: &Path, error: &std::io::Error) -> BenchmarkReportError {
     BenchmarkReportError::Io {
         path: path.to_path_buf(),
         reason: error.to_string(),
@@ -296,28 +309,38 @@ pub fn render_markdown_table(report: &PaperGridReport) -> String {
     text
 }
 
+/// The text with what stands between the two markers replaced, or nothing when a marker is missing or the end marker
+/// comes first.
+pub(super) fn replace_between(
+    readme_text: &str,
+    rendered_block: &str,
+    start_marker: &str,
+    end_marker: &str,
+) -> Option<String> {
+    let content_from = readme_text.find(start_marker)? + start_marker.len();
+    let end_at = content_from + readme_text[content_from..].find(end_marker)?;
+    Some(format!(
+        "{}\n{rendered_block}\n{}",
+        &readme_text[..content_from],
+        &readme_text[end_at..]
+    ))
+}
+
 /// Replaces only the text between the markers; fails rather than touching a README without both.
 pub fn replace_between_markers(
     readme_text: &str,
     rendered_table: &str,
     readme_path: &Path,
 ) -> Result<String, BenchmarkReportError> {
-    let missing_markers = || BenchmarkReportError::ReadmeMissingMarkers {
+    replace_between(
+        readme_text,
+        rendered_table,
+        README_START_MARKER,
+        README_END_MARKER,
+    )
+    .ok_or_else(|| BenchmarkReportError::ReadmeMissingMarkers {
         path: readme_path.to_path_buf(),
-    };
-    let start_at = readme_text
-        .find(README_START_MARKER)
-        .ok_or_else(missing_markers)?;
-    let content_from = start_at + README_START_MARKER.len();
-    let end_offset = readme_text[content_from..]
-        .find(README_END_MARKER)
-        .ok_or_else(missing_markers)?;
-    let end_at = content_from + end_offset;
-    Ok(format!(
-        "{}\n{rendered_table}\n{}",
-        &readme_text[..content_from],
-        &readme_text[end_at..]
-    ))
+    })
 }
 
 pub fn read_readme_with_markers(path: &Path) -> Result<String, BenchmarkReportError> {
