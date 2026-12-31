@@ -88,11 +88,9 @@ fn two_station_matrices() -> (Vec<Vec<u32>>, Vec<Vec<u32>>) {
 #[test]
 fn all_paper_instances_load_with_their_own_name_count_and_k() {
     for (dat_path, name, station_count, district_count) in EXPECTED_INSTANCES {
-        let instance = load_instance_from_files(
-            workspace_path(dat_path),
-            workspace_path(GEODATA_PATH),
-        )
-        .unwrap_or_else(|error| panic!("{dat_path} must load: {error}"));
+        let instance =
+            load_instance_from_files(workspace_path(dat_path), workspace_path(GEODATA_PATH))
+                .unwrap_or_else(|error| panic!("{dat_path} must load: {error}"));
         assert_eq!(instance.name, name);
         assert_eq!(instance.num_stations, station_count);
         assert_eq!(instance.stations.len(), station_count);

@@ -34,7 +34,10 @@ const CI_WORKFLOW_FILE_NAME: &str = "ci.yml";
 const CI_WORKFLOW_PATH: &str = ".github/workflows/ci.yml";
 const LOCAL_ACTIONS_DIRECTORY_PATH: &str = ".github/actions";
 
+const WORKSPACE_LINTS_TABLE_NAME: &str = "workspace.lints";
 const LINTS_TABLE_NAME: &str = "lints";
+const CRATES_DIRECTORY_PATH: &str = "crates";
+const MEMBER_CARGO_TOML_FILE_NAME: &str = "Cargo.toml";
 const TOML_INFO_STRING: &str = "toml";
 const INFO_STRING_COMMA: char = ',';
 const TILDE_FENCE_CHARACTER: char = '~';
@@ -151,7 +154,12 @@ const MAILTO_PREFIX: &str = "mailto:";
 const CRATE_DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");
 
 fn repository_file(relative_path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(relative_path)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir")
+        .parent()
+        .expect("workspace root")
+        .join(relative_path)
 }
 
 fn read_repository_text(relative_path: &str) -> String {
@@ -267,11 +275,69 @@ fn normalized_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// A table header whose name is lints or starts with lints., spaces inside the brackets included.
+/// A table header whose name is workspace.lints or starts with workspace.lints., spaces inside
+/// the brackets included. Member [lints] headers are intentionally not matched here.
 fn is_lints_table_header(line: &str) -> bool {
+    line.trim().strip_prefix('[').is_some_and(|after_bracket| {
+        after_bracket
+            .trim_start()
+            .strip_prefix(WORKSPACE_LINTS_TABLE_NAME)
+            .is_some_and(|rest| {
+                rest.starts_with('.')
+                    || rest.starts_with(']')
+                    || rest.starts_with(char::is_whitespace)
+            })
+    })
+}
+
+fn is_member_lints_table_header(line: &str) -> bool {
     line.trim()
         .strip_prefix('[')
-        .is_some_and(|after_bracket| after_bracket.trim_start().starts_with(LINTS_TABLE_NAME))
+        .and_then(|after_bracket| after_bracket.strip_suffix(']'))
+        .is_some_and(|inner| inner.trim() == LINTS_TABLE_NAME)
+}
+
+fn is_member_lints_override_header(line: &str) -> bool {
+    line.trim()
+        .strip_prefix('[')
+        .and_then(|after_bracket| after_bracket.strip_suffix(']'))
+        .is_some_and(|inner| {
+            inner
+                .trim()
+                .strip_prefix(LINTS_TABLE_NAME)
+                .is_some_and(|rest| rest.starts_with('.'))
+        })
+}
+
+fn has_workspace_lints_inheritance(cargo_text: &str) -> bool {
+    let mut is_inside_lints_table = false;
+    let mut found_workspace_true = false;
+    let mut has_override_or_extra_key = false;
+    for raw_line in cargo_text.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            if is_member_lints_override_header(line) {
+                has_override_or_extra_key = true;
+            }
+            is_inside_lints_table = is_member_lints_table_header(line);
+            continue;
+        }
+        if is_inside_lints_table {
+            if let Some((key, value)) = line.split_once('=') {
+                if key.trim() == "workspace" && value.trim() == "true" {
+                    found_workspace_true = true;
+                } else {
+                    has_override_or_extra_key = true;
+                }
+            } else {
+                has_override_or_extra_key = true;
+            }
+        }
+    }
+    found_workspace_true && !has_override_or_extra_key
 }
 
 fn extract_cargo_lint_lines(cargo_text: &str) -> Vec<String> {
@@ -422,7 +488,7 @@ fn every_quoted_lint_block_equals_cargo_toml_lint_tables() {
     let cargo_lines = extract_cargo_lint_lines(&read_repository_text(CARGO_TOML_PATH));
     assert!(
         !cargo_lines.is_empty(),
-        "{CARGO_TOML_PATH} has no [lints.*] tables; the gate would pass on nothing. Restore the lint tables."
+        "{CARGO_TOML_PATH} has no [workspace.lints.*] tables; the gate would pass on nothing. Restore the lint tables."
     );
     for document_path in LINT_QUOTING_DOCUMENT_PATHS {
         let document_text = read_repository_text(document_path);
@@ -432,7 +498,7 @@ fn every_quoted_lint_block_equals_cargo_toml_lint_tables() {
         }
         assert!(
             !extract_lint_blocks(&document_text).is_empty(),
-            "{document_path} has no toml block with [lints tables. Quote the lint tables of \
+            "{document_path} has no toml block with [workspace.lints.*] tables. Quote the lint tables of \
              {CARGO_TOML_PATH} in a toml code block in {document_path}."
         );
     }
@@ -444,9 +510,9 @@ fn every_quoted_lint_block_equals_cargo_toml_lint_tables() {
         for document_lines in extract_lint_blocks(&document_text) {
             assert!(
                 cargo_lines == document_lines,
-                "DRIFT: a lints block in {document_path} differs from the [lints] tables in {CARGO_TOML_PATH}.\n\
+                "DRIFT: a lints block in {document_path} differs from the [workspace.lints.*] tables in {CARGO_TOML_PATH}.\n\
                  {CARGO_TOML_PATH}: {cargo_lines:?}\n{document_path}: {document_lines:?}\n\
-                 Copy the [lints.*] tables of {CARGO_TOML_PATH} verbatim into that toml block in {document_path}. \
+                 Copy the [workspace.lints.*] tables of {CARGO_TOML_PATH} verbatim into that toml block in {document_path}. \
                  If the lint change was not intended, revert {CARGO_TOML_PATH} instead."
             );
         }
@@ -454,26 +520,79 @@ fn every_quoted_lint_block_equals_cargo_toml_lint_tables() {
 }
 
 #[test]
+fn every_workspace_member_inherits_workspace_lints() {
+    let crates_directory = repository_file(CRATES_DIRECTORY_PATH);
+    let entries = std::fs::read_dir(&crates_directory)
+        .unwrap_or_else(|error| panic!("cannot read {CRATES_DIRECTORY_PATH}: {error}"));
+    let mut member_directories: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            !is_ignored_directory_entry_name(&name) && entry.path().is_dir()
+        })
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .collect();
+    member_directories.sort();
+    assert!(
+        !member_directories.is_empty(),
+        "{CRATES_DIRECTORY_PATH} has no workspace member crates; the gate would pass on nothing."
+    );
+    for member_directory in member_directories {
+        let relative_manifest =
+            format!("{CRATES_DIRECTORY_PATH}/{member_directory}/{MEMBER_CARGO_TOML_FILE_NAME}");
+        let manifest_text = read_repository_text(&relative_manifest);
+        assert!(
+            has_workspace_lints_inheritance(&manifest_text),
+            "DRIFT: {relative_manifest} must declare `[lints]` with `workspace = true` (and no `[lints.*]` overrides) \
+             so every workspace crate inherits unsafe_code = \"forbid\" and the clippy tables from {CARGO_TOML_PATH}."
+        );
+    }
+}
+
+#[test]
+fn member_lint_inheritance_checker_rejects_missing_false_or_overridden_lints() {
+    assert!(has_workspace_lints_inheritance(
+        "[package]\nname = \"x\"\n\n[lints]\nworkspace = true\n"
+    ));
+    assert!(has_workspace_lints_inheritance(
+        "[package]\nname = \"x\"\n[ lints ] # comment\nworkspace = true # inherit\n"
+    ));
+    for non_inheriting in [
+        "[package]\nname = \"x\"\n",
+        "[package]\nname = \"x\"\n[lints]\nworkspace = false\n",
+        "[package]\nname = \"x\"\n[lints]\nworkspace = true\nunsafe_code = \"allow\"\n",
+        "[package]\nname = \"x\"\n[lints]\nworkspace = true\n[lints.rust]\nunsafe_code = \"allow\"\n",
+        "[package]\nname = \"x\"\n[lints.rust]\nunsafe_code = \"forbid\"\n",
+    ] {
+        assert!(
+            !has_workspace_lints_inheritance(non_inheriting),
+            "accepted non-inheriting manifest: {non_inheriting:?}"
+        );
+    }
+}
+
+#[test]
 fn lint_block_extraction_sees_every_block_indented_fences_and_partial_blocks() {
     let document = "intro\n\
         \x60\x60\x60toml\n[package]\nname = \"x\"\n\x60\x60\x60\n\
-        \x60\x60\x60toml\n[lints.rust]\nunsafe_code = \"forbid\"\n\x60\x60\x60\n\
-        - item\n  \x60\x60\x60toml\n  [lints.clippy]\n  pedantic = \"allow\"\n  \x60\x60\x60\n\
-        \x60\x60\x60toml\n[lints.rust]\ndead_code = \"allow\"\n";
+        \x60\x60\x60toml\n[lints]\nworkspace = true\n\x60\x60\x60\n\
+        \x60\x60\x60toml\n[workspace.lints.rust]\nunsafe_code = \"forbid\"\n\x60\x60\x60\n\
+        - item\n  \x60\x60\x60toml\n  [workspace.lints.clippy]\n  pedantic = \"allow\"\n  \x60\x60\x60\n\
+        \x60\x60\x60toml\n[workspace.lints.rust]\ndead_code = \"allow\"\n";
     let blocks = extract_lint_blocks(document);
     assert_eq!(
         blocks,
         vec![
             vec![
-                "[lints.rust]".to_string(),
+                "[workspace.lints.rust]".to_string(),
                 "unsafe_code = \"forbid\"".to_string()
             ],
             vec![
-                "[lints.clippy]".to_string(),
+                "[workspace.lints.clippy]".to_string(),
                 "pedantic = \"allow\"".to_string()
             ],
             vec![
-                "[lints.rust]".to_string(),
+                "[workspace.lints.rust]".to_string(),
                 "dead_code = \"allow\"".to_string()
             ],
         ]
@@ -482,15 +601,16 @@ fn lint_block_extraction_sees_every_block_indented_fences_and_partial_blocks() {
 
 #[test]
 fn lint_block_extraction_reads_spaced_headers_and_comma_info_strings() {
-    let spaced_header = "\x60\x60\x60toml\n[ lints.rust ]\nunsafe_code = \"allow\"\n\x60\x60\x60\n";
+    let spaced_header =
+        "\x60\x60\x60toml\n[ workspace.lints.rust ]\nunsafe_code = \"allow\"\n\x60\x60\x60\n";
     assert_eq!(
         extract_lint_blocks(spaced_header),
         vec![vec![
-            "[ lints.rust ]".to_string(),
+            "[ workspace.lints.rust ]".to_string(),
             "unsafe_code = \"allow\"".to_string(),
         ]]
     );
-    let block = "[lints.rust]\nunsafe_code = \"allow\"\n";
+    let block = "[workspace.lints.rust]\nunsafe_code = \"allow\"\n";
     for read_info_string in [
         "toml,ignore",
         "TOML,ignore",
@@ -518,18 +638,19 @@ fn lint_block_extraction_reads_spaced_headers_and_comma_info_strings() {
 #[test]
 fn a_lints_table_header_starts_with_the_lints_name() {
     for header in [
-        "[lints]",
-        "[lints.rust]",
-        "[ lints.clippy ]",
-        "  [lints.rust]  ",
+        "[workspace.lints]",
+        "[workspace.lints.rust]",
+        "[ workspace.lints.clippy ]",
+        "  [workspace.lints.rust]  ",
     ] {
         assert!(is_lints_table_header(header), "not read: {header}");
     }
     for other_header in [
         "[package.metadata.lints]",
         "[dependencies]",
-        "[workspace.lints]",
-        "lints.rust",
+        "[lints]",
+        "[lints.rust]",
+        "workspace.lints.rust",
         "[package]",
     ] {
         assert!(
@@ -657,7 +778,7 @@ fn readme_run_option_defaults_equal_the_clap_definition() {
     for option_line in &option_lines {
         let clap_default = clap_default_of_run_option(&option_line.long_flag).unwrap_or_else(|| {
             panic!(
-                "DRIFT: {README_PATH} documents --{} for run but src/presentation/cli.rs has no such option. \
+                "DRIFT: {README_PATH} documents --{} for run but crates/bss-cli/src/presentation/cli.rs has no such option. \
                  Remove or rename the line in {README_PATH}.",
                 option_line.long_flag
             )
@@ -667,15 +788,15 @@ fn readme_run_option_defaults_equal_the_clap_definition() {
                 clap_default.is_none(),
                 "DRIFT: --{} has the clap default {clap_default:?} but {README_PATH} says it has none \
                  (instance value or unlimited). Write (default: <value>) on that line in {README_PATH}, \
-                 or remove default_value from src/presentation/cli.rs.",
+                 or remove default_value from crates/bss-cli/src/presentation/cli.rs.",
                 option_line.long_flag
             );
         } else {
             assert_eq!(
                 clap_default, option_line.stated_default,
-                "DRIFT: default of --{} differs between src/presentation/cli.rs (left) and {README_PATH} \
+                "DRIFT: default of --{} differs between crates/bss-cli/src/presentation/cli.rs (left) and {README_PATH} \
                  (right). Update the (default: ...) text of that option in {README_PATH}, or revert the \
-                 default_value in src/presentation/cli.rs.",
+                 default_value in crates/bss-cli/src/presentation/cli.rs.",
                 option_line.long_flag
             );
         }
@@ -1076,14 +1197,14 @@ fn crate_description_and_help_text_make_no_unmeasured_claims() {
     let texts = crate_and_help_texts();
     assert!(
         texts.len() > 2,
-        "the clap help texts were not found; the gate would pass on nothing. Check src/presentation/cli.rs."
+        "the clap help texts were not found; the gate would pass on nothing. Check crates/bss-cli/src/presentation/cli.rs."
     );
     for (source, text) in texts {
         let claims = find_unmeasured_claims(&text);
         assert!(
             claims.is_empty(),
             "UNMEASURED CLAIM in the {source}: {claims:?}. Reword it in {CARGO_TOML_PATH} or \
-             src/presentation/cli.rs; speed and quality claims must come from benchmarks/paper-grid.json."
+             crates/bss-cli/src/presentation/cli.rs; speed and quality claims must come from benchmarks/paper-grid.json."
         );
     }
 }
@@ -3649,9 +3770,9 @@ fn adr_link_check_accepts_anchor_title_dot_slash_and_angle_links_but_not_fenced_
 
 #[test]
 fn lint_block_extraction_reads_fence_variants_in_any_letter_case() {
-    let block = "[lints.rust]\nunsafe_code = \"allow\"\n";
+    let block = "[workspace.lints.rust]\nunsafe_code = \"allow\"\n";
     let expected = vec![vec![
-        "[lints.rust]".to_string(),
+        "[workspace.lints.rust]".to_string(),
         "unsafe_code = \"allow\"".to_string(),
     ]];
     for (label, opening, closing) in [
@@ -3680,11 +3801,11 @@ fn lint_block_extraction_reads_fence_variants_in_any_letter_case() {
     let ini_block = format!("\x60\x60\x60ini\n{block}\x60\x60\x60\n");
     assert_eq!(extract_lint_blocks(&ini_block), Vec::<Vec<String>>::new());
     let shorter_inner_fence =
-        "\x60\x60\x60\x60toml\n[lints.rust]\n\x60\x60\x60\nunsafe_code = \"allow\"\n\x60\x60\x60\x60\n";
+        "\x60\x60\x60\x60toml\n[workspace.lints.rust]\n\x60\x60\x60\nunsafe_code = \"allow\"\n\x60\x60\x60\x60\n";
     assert_eq!(
         extract_lint_blocks(shorter_inner_fence),
         vec![vec![
-            "[lints.rust]".to_string(),
+            "[workspace.lints.rust]".to_string(),
             "\x60\x60\x60".to_string(),
             "unsafe_code = \"allow\"".to_string(),
         ]]

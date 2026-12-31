@@ -379,13 +379,11 @@ impl PaperGridEnvironmentPort for NeverSolvesEnvironment {
         _cell_layout: Option<&dyn CellLayoutPort>,
         visit: &mut dyn FnMut(&PaperGridInstanceView<'_>),
     ) -> Result<(), PaperGridError> {
-        let instance =
-            load_instance_from_files(instance_path, workspace_root().join(GEODATA_PATH)).map_err(
-                |error| PaperGridError::InstanceUnavailable {
-                    instance_file: instance_path.display().to_string(),
-                    reason: error.to_string(),
-                },
-            )?;
+        let instance = load_instance_from_files(instance_path, workspace_root().join(GEODATA_PATH))
+            .map_err(|error| PaperGridError::InstanceUnavailable {
+                instance_file: instance_path.display().to_string(),
+                reason: error.to_string(),
+            })?;
         visit(&PaperGridInstanceView {
             stations: &instance.stations,
             distances: &instance.distances,

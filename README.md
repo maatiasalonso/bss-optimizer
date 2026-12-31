@@ -79,7 +79,7 @@ Measured 2026-12-09 on macos aarch64 (Apple M1 Pro, 8 cores) with HiGHS via good
 
 How to read it:
 
-- Every row is checked by an independent constraint checker (`find_constraint_violations` in `src/domain/constraints.rs`). The checker, not the solver, decides the Feasible column. It verifies that each station is in exactly one zone, that there are K non-empty zones, that each hub is in its own zone, that each member is reachable from its hub, and the alpha and beta limits. On the neighbour-cell rows it also verifies that each member is in the grid cell of its hub or in a cell beside it.
+- Every row is checked by an independent constraint checker (`find_constraint_violations` in `crates/bss-domain/src/constraints.rs`). The checker, not the solver, decides the Feasible column. It verifies that each station is in exactly one zone, that there are K non-empty zones, that each hub is in its own zone, that each member is reachable from its hub, and the alpha and beta limits. On the neighbour-cell rows it also verifies that each member is in the grid cell of its hub or in a cell beside it.
 - Beta is checked on priority tier 1 only, because all three instance files set `restrc_allprior` to 0. The stored results are not checked against beta on tiers 2 to 4. The paper states beta for every tier; see [ADR 0002](docs/adr/0002-deviations-from-the-paper.md).
 - 20 of 24 rows are solved and feasible. `data/PT_V2.dat` at alpha 0.2 (beta 5 and beta 10) ends as no feasible start under both allocation rules: the initial search tried 2,000 hub sets and found none. This is not a proof of infeasibility. The result files of the original implementation hold no run of that instance at alpha 0.2 either.
 - Each setting has two rows. Free: a station may go to any hub within reach; the search starts from balanced K-Means groups and swaps a hub inside its group. Neighbour cells: the grid-cell rule of the paper, where a station goes only to a hub in its own grid cell or in a cell beside it, and a hub swap stays within those cells. The paper shows its grid only as a figure; the grids and the neighbour tables used here are those of the original 2020 implementation, read from its code. See [ADR 0002](docs/adr/0002-deviations-from-the-paper.md).
@@ -126,11 +126,11 @@ How to read it:
 
 The codebase follows **Hexagonal Architecture (Ports and Adapters)** and **Domain-Driven Design (DDD)**:
 
-* **Domain Layer (`src/domain/`)**: Domain invariants, strongly-typed primitives (`StationIndex`, `StationId`, `Meters`, `PriorityTier`, `NetFlow`), sparse spatial structures and the constraint checker. No external dependencies.
-* **Application Layer (`src/application/`)**: Use cases and ports (`AssignmentSolverPort`, `SpatialClustererPort`, `CellLayoutPort`, `RunRepositoryPort`).
-* **Infrastructure Layer (`src/infrastructure/`)**: Adapters for the open-source **HiGHS** solver, Balanced K-Means, SQLite persistence (`districting.db`) and the GeoJSON, receipt and benchmark-report exporters.
-* **Presentation Layer (`src/presentation/`)**: Typed CLI via `clap` and terminal tables via `comfy-table`.
-* **Governance**: the lint tables in `Cargo.toml`, reproduced in [AGENTS.md](AGENTS.md).
+* **Domain Layer (`crates/bss-domain/`)**: Domain invariants, strongly-typed primitives (`StationIndex`, `StationId`, `Meters`, `PriorityTier`, `NetFlow`), sparse spatial structures and the constraint checker. Depends only on `serde`; zero solver, database, CLI, or GUI dependencies.
+* **Application Layer (`crates/bss-engine/src/application/`)**: Use cases and ports (`AssignmentSolverPort`, `SpatialClustererPort`, `CellLayoutPort`, `RunRepositoryPort`).
+* **Infrastructure Layer (`crates/bss-engine/src/infrastructure/`)**: Adapters for the open-source **HiGHS** solver, Balanced K-Means, SQLite persistence (`districting.db`, behind the default-on `sqlite` feature) and the GeoJSON, receipt and benchmark-report exporters.
+* **Presentation Layer (`crates/bss-cli/src/presentation/` and `crates/bss-studio/`)**: Typed CLI via `clap` and terminal tables via `comfy-table` in `bss-cli`; macOS GPUI desktop shell in `bss-studio`.
+* **Governance**: the `[workspace.lints.*]` tables in `Cargo.toml`, reproduced in [AGENTS.md](AGENTS.md) and inherited by every workspace member via `[lints]` with `workspace = true`.
 
 For details, see:
 * **[ARCHITECTURE.md](ARCHITECTURE.md)**: MILP formulation, sparse reachability indexing, the search neighbourhood and component diagrams.
@@ -146,6 +146,15 @@ For details, see:
 cargo build --release
 ```
 The binary is `target/release/bss-optimizer`.
+
+### Desktop Studio (macOS)
+
+The `bss-studio` workspace member targets GPUI on macOS and requires Xcode's Metal toolchain:
+
+```bash
+xcodebuild -downloadComponent MetalToolchain
+cargo run -p bss-studio --release
+```
 
 ---
 

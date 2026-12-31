@@ -31,7 +31,7 @@
                    ▼                                 ▼
 ┌─────────────────────────────────────┐  ┌───────────────────────────────┐
 │            DOMAIN LAYER             │  │     INFRASTRUCTURE LAYER      │
-│  (Zero External Dependencies)       │  │  (Concrete Technology)        │
+│  (`crates/bss-domain/`, serde only) │  │  (Concrete Technology)        │
 │                                     │  │                               │
 │  • Primitives: `StationIndex`,      │  │  • Solver: `HighsAdapter`     │
 │    `StationId`, `Meters`, `NetFlow`,│  │    (sparse MIP via HiGHS)     │
@@ -47,11 +47,18 @@
 └─────────────────────────────────────┘  └───────────────────────────────┘
 ```
 
+The repository is organized as a 4-crate virtual Cargo workspace:
+
+* **`crates/bss-domain/`**: Domain layer; depends only on `serde` for serialization traits and has zero solver, database, CLI, or GUI dependencies.
+* **`crates/bss-engine/`**: Application (`crates/bss-engine/src/application/`) and Infrastructure (`crates/bss-engine/src/infrastructure/`) layers; `application -> infrastructure` isolation is module-enforced, and `rusqlite` is gated behind the default-on `sqlite` feature.
+* **`crates/bss-cli/`**: CLI presentation crate (`crates/bss-cli/src/presentation/`, package `bss-optimizer`).
+* **`crates/bss-studio/`**: macOS GPUI desktop shell (excluded from `default-members` so Linux CI remains headless).
+
 ---
 
 ## 2. Domain Layer
 
-`src/domain/` holds the invariants of the districting problem and knows nothing about solvers, SQL or terminals.
+`crates/bss-domain/` holds the invariants of the districting problem and knows nothing about solvers, SQL, CLIs, or GUIs (depending only on `serde`).
 
 ### Domain primitives (`types.rs`)
 * **`StationIndex(usize)`**: internal 0-based index, used for arrays and distance-matrix lookups.
@@ -145,7 +152,7 @@ Cabrera-Guerrero et al. (2024), *A Clustering Algorithm to Improve Local Search'
 
 `paper-grid` runs every instance at the paper's (alpha, beta) settings and stores one row per cell in `benchmarks/paper-grid.json`. The README table is rendered from that file. The protocol and the refresh rules are in [ADR 0001](docs/adr/0001-benchmark-protocol.md); differences from the paper are in [ADR 0002](docs/adr/0002-deviations-from-the-paper.md). This document makes no runtime claim: runtimes are recorded per machine in the stored file.
 
-The gates that fail when the documents drift from the code or from the stored file are described in [ADR 0003](docs/adr/0003-docs-drift-gates.md).
+The gates that fail when the documents drift from the code or from the stored file are described in [ADR 0003](docs/adr/0003-docs-drift-gates.md). The workspace monorepo crate boundaries and GPUI desktop shell decisions are recorded in [ADR 0004](docs/adr/0004-workspace-monorepo-and-gpui-studio.md).
 
 ---
 
