@@ -95,7 +95,7 @@ impl StudioApp {
     /// Initializes [`StudioApp`], loads the initial instance & benchmark artifacts,
     /// and starts the coalesced snapshot listener.
     #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>, launch: LaunchOptions) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: LaunchOptions) -> Self {
         let workspace_root = resolve_workspace_root();
         let preset_idx = launch
             .preset_index
@@ -169,11 +169,12 @@ impl StudioApp {
 
         let solver_controller = SolverController::new();
         let snapshot_rx = solver_controller.snapshot_channel();
-        let snapshot_task = cx.spawn(async move |this, cx| {
+        let snapshot_task = cx.spawn_in(window, async move |this, cx| {
             while let Some(snapshot) = snapshot_rx.recv().await {
                 let keep_going = this
-                    .update(cx, |app, cx| {
+                    .update_in(cx, |app, window, cx| {
                         app.handle_snapshot(snapshot, cx);
+                        window.refresh();
                     })
                     .is_ok();
                 if !keep_going {
@@ -244,7 +245,7 @@ impl StudioApp {
             }),
         );
 
-        let mut app = Self {
+        let app = Self {
             workspace_root,
             active_tab: launch.initial_tab,
             is_dark,
@@ -276,7 +277,10 @@ impl StudioApp {
         };
 
         if launch.auto_demo && app.loaded_instance.is_some() {
-            app.start_optimization(cx);
+            // Defer until StudioApp is inserted in App and bound to this window.
+            cx.defer_in(window, |app, window, cx| {
+                app.start_optimization(window, cx);
+            });
         }
 
         app
@@ -542,10 +546,11 @@ impl StudioApp {
     }
 
     /// Starts an off-thread optimization run guarded by monotonic `run_id`.
-    pub fn start_optimization(&mut self, cx: &mut Context<Self>) {
+    pub fn start_optimization(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(instance) = self.loaded_instance.as_ref() else {
             self.solver_status = SolverStatus::Error("No instance loaded.".to_string());
             cx.notify();
+            window.refresh();
             return;
         };
 
@@ -564,14 +569,16 @@ impl StudioApp {
         };
         self.sync_map_canvas(cx);
 
-        self.active_run_task = Some(cx.spawn(async move |this, cx| {
+        self.active_run_task = Some(cx.spawn_in(window, async move |this, cx| {
             if let Ok(outcome) = done_rx.recv().await {
-                _ = this.update(cx, |app, cx| {
+                _ = this.update_in(cx, |app, window, cx| {
                     app.handle_run_outcome(run_id, outcome, cx);
+                    window.refresh();
                 });
             }
         }));
         cx.notify();
+        window.refresh();
     }
 
     /// Requests cooperative cancellation of the currently active optimization run.
@@ -840,7 +847,9 @@ impl StudioApp {
         let center_content = if let Some(err) = self.load_error.as_ref() {
             v_flex()
                 .flex_1()
-                .h_full()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
                 .items_center()
                 .justify_center()
                 .p_6()
@@ -869,31 +878,38 @@ impl StudioApp {
                 )
                 .into_any_element()
         } else {
-            div()
+            v_flex()
                 .flex_1()
-                .h_full()
+                .size_full()
                 .min_w_0()
+                .min_h_0()
                 .relative()
+                .overflow_hidden()
                 .child(self.map_canvas.clone())
                 .into_any_element()
         };
 
         h_flex()
             .flex_1()
-            .w_full()
+            .size_full()
             .min_h_0()
+            .overflow_hidden()
             .child(render_controls_sidebar(self, window, cx))
             .child(
                 v_flex()
                     .flex_1()
-                    .h_full()
+                    .size_full()
                     .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
                     .child(render_kpi_strip(self, window, cx))
                     .child(
                         h_flex()
                             .flex_1()
-                            .w_full()
+                            .size_full()
+                            .min_w_0()
                             .min_h_0()
+                            .overflow_hidden()
                             .child(center_content)
                             .child(render_inspector_panel(self, window, cx)),
                     ),
@@ -917,6 +933,13 @@ impl Render for StudioApp {
             .bg(bg)
             .text_color(fg)
             .child(self.render_header(window, cx))
-            .child(div().flex_1().w_full().min_h_0().child(body))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .size_full()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(body),
+            )
     }
 }

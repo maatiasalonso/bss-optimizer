@@ -59,8 +59,10 @@ fn main() {
             };
 
             gpui_kit::open_window(window_options, cx, move |window, cx| {
+                window.activate_window();
                 cx.new(|cx| StudioApp::new(window, cx, launch_opts))
             })
             .detach_and_log_err(cx);
+            cx.activate(true);
         });
 }

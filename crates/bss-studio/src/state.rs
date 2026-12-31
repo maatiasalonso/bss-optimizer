@@ -174,14 +174,14 @@ pub const STUDIO_PRESETS: [StudioPreset; 4] = [
         params: RunParams {
             instance: InstanceChoice::Ecobici452,
             num_clusters: 15,
-            balance_alpha: 0.20,
+            balance_alpha: 0.35,
             priority_beta: 5,
             all_priorities: false,
             neighbor_cells: false,
             method: ClusterMethod::Balanced,
-            max_iterations: 15,
+            max_iterations: 12,
             neighborhood_size: 3,
-            solver_time_limit_secs: 5.0,
+            solver_time_limit_secs: 3.0,
             solver_mip_gap: 0.02,
             seed: 42,
         },
@@ -704,6 +704,9 @@ mod tests {
             assert!(preset.params.solver_time_limit_secs > 0.0);
             assert!((0.0..=1.0).contains(&preset.params.solver_mip_gap));
         }
+        assert!((STUDIO_PRESETS[0].params.balance_alpha - 0.35).abs() < 1e-9);
+        assert!((STUDIO_PRESETS[1].params.balance_alpha - 0.20).abs() < 1e-9);
+        assert!((STUDIO_PRESETS[2].params.balance_alpha - 0.20).abs() < 1e-9);
     }
 
     #[test]

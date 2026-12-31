@@ -26,18 +26,20 @@ pub fn render_controls_sidebar(
     v_flex()
         .w(px(308.0))
         .h_full()
+        .min_h_0()
         .flex_shrink_0()
+        .overflow_hidden()
         .bg(theme.sidebar)
         .border_r_1()
         .border_color(theme.sidebar_border)
         .child(
             v_flex()
-                .id("studio-controls-scroll")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scrollbar()
-                .p_3()
-                .gap_3()
+                .id("studio-controls-scroll")
+                .p_2p5()
+                .gap_2p5()
                 .child(render_presets_section(app, cx))
                 .child(section_divider(cx))
                 .child(render_dataset_section(app, is_running, cx))
@@ -77,14 +79,14 @@ fn render_presets_section(app: &StudioApp, cx: &mut Context<StudioApp>) -> impl 
     let fg_normal = theme.foreground;
     let fg_muted = theme.muted_foreground;
 
-    let mut list = v_flex().gap_1p5();
+    let mut list = v_flex().gap_1();
     for (idx, preset) in STUDIO_PRESETS.iter().enumerate() {
         let is_selected = active_idx == Some(idx);
         list = list.child(
             div()
                 .id(("preset-pill", idx))
                 .px_2p5()
-                .py_1p5()
+                .py_1()
                 .rounded_md()
                 .border_1()
                 .border_color(if is_selected {
@@ -113,7 +115,7 @@ fn render_presets_section(app: &StudioApp, cx: &mut Context<StudioApp>) -> impl 
     }
 
     v_flex()
-        .gap_2()
+        .gap_1p5()
         .child(section_title("Curated Presets", cx))
         .child(list)
 }
@@ -145,7 +147,7 @@ fn render_dataset_section(
     }
 
     v_flex()
-        .gap_2()
+        .gap_1p5()
         .child(section_title("Dataset", cx))
         .child(row)
         .child(
@@ -167,7 +169,7 @@ fn render_parameters_section(
         .map_or(40, |inst| inst.stations.len().min(60));
 
     v_flex()
-        .gap_2p5()
+        .gap_2()
         .child(section_title("Optimization Parameters", cx))
         .child(render_k_control(
             app,
@@ -540,8 +542,8 @@ fn render_action_bar(
             .w_full()
             .disabled(!has_instance)
             .label("Run Optimization")
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                this.start_optimization(cx);
+            .on_click(cx.listener(|this, _event, window, cx| {
+                this.start_optimization(window, cx);
             }))
     };
 
@@ -579,8 +581,9 @@ fn render_action_bar(
     });
 
     v_flex()
-        .p_3()
-        .gap_2()
+        .flex_shrink_0()
+        .p_2p5()
+        .gap_1p5()
         .border_t_1()
         .border_color(theme.sidebar_border)
         .bg(theme.sidebar)

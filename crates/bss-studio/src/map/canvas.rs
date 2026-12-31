@@ -3,8 +3,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use bss_domain::{DistrictingSolution, PriorityTier, Station};
+use gpui_kit::component::v_flex;
 use gpui_kit::{
-    canvas, div, fill, point, px, quad, App, BorderStyle, Bounds, Context, EventEmitter, Font,
+    canvas, fill, point, px, quad, App, BorderStyle, Bounds, Context, EventEmitter, Font,
     FontWeight, Hsla, InteractiveElement, IntoElement, LineCap, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, PathStyle, Pixels, Point, Render,
     ScrollDelta, ScrollEvent, SharedString, StrokeOptions, Styled, TextAlign, TextRun, Window,
@@ -255,8 +256,10 @@ impl Render for MapCanvasView {
         let viewport = self.viewport;
         let bounds_cell = Rc::clone(&self.last_canvas_bounds);
 
-        div()
+        v_flex()
             .size_full()
+            .min_w_0()
+            .min_h_0()
             .relative()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
@@ -279,6 +282,7 @@ impl Render for MapCanvasView {
                         );
                     },
                 )
+                .flex_1()
                 .size_full(),
             )
     }

@@ -281,7 +281,9 @@ pub fn render_inspector_panel(
     v_flex()
         .w(px(326.0))
         .h_full()
+        .min_h_0()
         .flex_shrink_0()
+        .overflow_hidden()
         .bg(theme.sidebar)
         .border_l_1()
         .border_color(theme.sidebar_border)
@@ -317,6 +319,7 @@ fn render_convergence_card(
     };
 
     v_flex()
+        .flex_shrink_0()
         .p_2p5()
         .rounded_md()
         .bg(card_bg)
@@ -571,6 +574,7 @@ fn render_selection_inspector(
 ) -> impl IntoElement {
     let theme = cx.theme();
     let card = v_flex()
+        .flex_shrink_0()
         .p_2p5()
         .rounded_md()
         .bg(theme.secondary.alpha(0.28))
@@ -976,10 +980,10 @@ fn render_districts_list(
         )
         .child(
             v_flex()
-                .id("districts-scroll-list")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scrollbar()
+                .id("districts-scroll-list")
                 .child(body),
         )
 }
