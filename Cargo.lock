@@ -103,20 +103,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
-name = "bss-optimizer"
+name = "bss-domain"
 version = "0.2.0"
 dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "bss-engine"
+version = "0.2.0"
+dependencies = [
+ "bss-domain",
  "chrono",
- "clap",
- "comfy-table",
  "good_lp",
- "indicatif",
  "rand",
  "rayon",
  "rusqlite",
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "bss-optimizer"
+version = "0.2.0"
+dependencies = [
+ "bss-domain",
+ "bss-engine",
+ "clap",
+ "comfy-table",
+ "indicatif",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
+name = "bss-studio"
+version = "0.2.0"
 
 [[package]]
 name = "bumpalo"

@@ -1,0 +1,22 @@
+[package]
+name = "bss-engine"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[features]
+default = ["sqlite"]
+sqlite = ["dep:rusqlite"]
+
+[dependencies]
+bss-domain = { path = "../bss-domain" }
+good_lp = { version = "1.15", default-features = false, features = ["highs"] }
+rusqlite = { version = "0.33", features = ["bundled"], optional = true }
+rayon = "1.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+rand = "0.8"
+
+[lints]
+workspace = true
