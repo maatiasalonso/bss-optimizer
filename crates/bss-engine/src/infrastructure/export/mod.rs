@@ -11,7 +11,8 @@ pub use benchmark_report::{
 pub use geojson::export_districts_geojson;
 pub use json_receipt::StandardRunReceipt;
 pub use original_baseline::{
-    has_baseline_block, read_original_baseline, render_baseline_comparison, replace_baseline_block,
-    update_readme_baseline_block, OriginalBaseline, OriginalBaselineRow, BASELINE_END_MARKER,
+    has_baseline_block, match_baseline_settings, read_original_baseline,
+    render_baseline_comparison, replace_baseline_block, update_readme_baseline_block,
+    BaselineComparisonRow, OriginalBaseline, OriginalBaselineRow, BASELINE_END_MARKER,
     BASELINE_START_MARKER, ORIGINAL_BASELINE_SCHEMA,
 };
