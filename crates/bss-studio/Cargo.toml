@@ -5,6 +5,10 @@ edition.workspace = true
 authors.workspace = true
 
 [dependencies]
+bss-domain = { path = "../bss-domain" }
+bss-engine = { path = "../bss-engine", default-features = false }
+gpui-kit = "1.2"
+async-channel = "2"
 
 [lints]
 workspace = true
