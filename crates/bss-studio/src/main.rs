@@ -10,6 +10,8 @@ fn parse_launch_options() -> LaunchOptions {
         match arg.as_str() {
             "--demo" | "--auto-demo" => opts.auto_demo = true,
             "--light" => opts.light_mode = true,
+            "--zen" => opts.zen_mode = true,
+            "--advanced" => opts.show_advanced = true,
             "--tab" => {
                 if let Some(tab) = args.next() {
                     if tab.eq_ignore_ascii_case("benchmarks") {

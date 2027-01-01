@@ -1,331 +1,157 @@
-use bss_domain::{District, Station};
+use bss_domain::{District, PriorityTier, Station};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{
-    canvas, div, point, px, quad, App, BorderStyle, Bounds, Context, Font, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TextAlign, TextRun, Window,
+    canvas, div, point, px, quad, relative, AnyElement, App, BorderStyle, Bounds, Context, Font,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, TextAlign,
+    TextRun, Window,
 };
 
 use crate::app::StudioApp;
-use crate::state::{ConvergencePoint, LiveRunSnapshot, SolverStatus};
-use crate::theme::{district_color, priority_color};
+use crate::state::{ConvergencePoint, LiveRunSnapshot};
+use crate::theme::{district_color, priority_color, StudioSurface};
 
-struct KpiSummary {
-    dist_val: String,
-    dist_sub: String,
-    imp_val: String,
-    imp_sub: String,
-    imp_accent: Option<Hsla>,
-    rad_val: String,
-    rad_sub: String,
-    feas_val: String,
-    feas_sub: String,
-    feas_accent: Option<Hsla>,
-    prog_val: String,
-    prog_sub: String,
-    prog_accent: Option<Hsla>,
-}
-
-#[allow(clippy::cast_precision_loss)]
-fn compute_kpi_summary(app: &StudioApp, cx: &Context<StudioApp>) -> KpiSummary {
-    let theme = cx.theme();
-    let snap = app.latest_snapshot();
-
-    let (dist_val, dist_sub) = if let Some(s) = snap {
-        (
-            format_thousands(s.best_objective.0) + " m",
-            format!("Initial: {} m", format_thousands(s.initial_objective.0)),
-        )
-    } else {
-        let station_count = app.loaded_instance().map_or(0, |inst| inst.stations.len());
-        ("--".to_string(), format!("{station_count} stations loaded"))
-    };
-
-    let (imp_val, imp_sub, imp_accent) = match snap {
-        Some(s) if s.initial_objective.0 > 0 => {
-            let saved = s.initial_objective.0.saturating_sub(s.best_objective.0);
-            let pct = (f64::from(saved) / f64::from(s.initial_objective.0)) * 100.0;
-            let sign = if saved > 0 { "-" } else { "" };
-            (
-                format!("{sign}{pct:.1}%"),
-                format!(
-                    "{} improvements ({} m saved)",
-                    s.num_improvements,
-                    format_thousands(saved)
-                ),
-                (saved > 0).then_some(theme.success),
-            )
-        }
-        _ => ("--".to_string(), "Awaiting solve".to_string(), None),
-    };
-
-    let (rad_val, rad_sub) = if let Some(s) = snap {
-        (
-            format!(
-                "{:.0} / {} m",
-                s.solution.avg_radius, s.solution.max_radius.0
-            ),
-            format!("{} districts", s.solution.districts.len()),
-        )
-    } else {
-        (
-            "-- / --".to_string(),
-            format!("K = {}", app.params().num_clusters),
-        )
-    };
-
-    let (feas_val, feas_sub, feas_accent) = match snap {
-        Some(s) if s.is_final => {
-            if s.violations.is_empty() {
-                (
-                    "Feasible".to_string(),
-                    "0 constraint violations".to_string(),
-                    Some(theme.success),
-                )
-            } else {
-                (
-                    format!("{} Violations", s.violations.len()),
-                    s.violations[0].to_string(),
-                    Some(theme.danger),
-                )
-            }
-        }
-        Some(_) => (
-            "Solving...".to_string(),
-            "Final check on completion".to_string(),
-            Some(theme.warning),
-        ),
-        None => ("Ready".to_string(), "α, β, reachability".to_string(), None),
-    };
-
-    let (prog_val, prog_sub, prog_accent) = format_progress_kpi(app.solver_status(), snap, cx);
-
-    KpiSummary {
-        dist_val,
-        dist_sub,
-        imp_val,
-        imp_sub,
-        imp_accent,
-        rad_val,
-        rad_sub,
-        feas_val,
-        feas_sub,
-        feas_accent,
-        prog_val,
-        prog_sub,
-        prog_accent,
-    }
-}
-
-#[allow(clippy::cast_precision_loss)]
-fn format_progress_kpi(
-    status: &SolverStatus,
-    snap: Option<&LiveRunSnapshot>,
-    cx: &Context<StudioApp>,
-) -> (String, String, Option<Hsla>) {
-    let theme = cx.theme();
-    match status {
-        SolverStatus::Idle => (
-            "Idle".to_string(),
-            "Click Run Optimization".to_string(),
-            None,
-        ),
-        SolverStatus::Loading => (
-            "Loading".to_string(),
-            "Parsing instance & matrix".to_string(),
-            Some(theme.warning),
-        ),
-        SolverStatus::Running {
-            iteration,
-            max_iterations,
-            ..
-        } => {
-            let elapsed = snap.map_or(0, |s| s.elapsed_ms);
-            (
-                format!("Iter {iteration} / {max_iterations}"),
-                format!("Elapsed {:.1}s", elapsed as f64 / 1000.0),
-                Some(theme.primary),
-            )
-        }
-        SolverStatus::Completed {
-            elapsed_ms,
-            improvements,
-        } => (
-            format!("{:.2}s", *elapsed_ms as f64 / 1000.0),
-            format!("Completed • {improvements} improvements"),
-            Some(theme.success),
-        ),
-        SolverStatus::Cancelled { elapsed_ms } => (
-            "Stopped".to_string(),
-            format!("Halted at {:.2}s", *elapsed_ms as f64 / 1000.0),
-            Some(theme.warning),
-        ),
-        SolverStatus::Error(err) => (
-            "Error".to_string(),
-            truncate_label(err, 36),
-            Some(theme.danger),
-        ),
-    }
-}
-
-/// Renders the 5-card KPI strip across the top of the Live Studio workspace.
-pub fn render_kpi_strip(
+/// Renders the floating right Run Insights drawer, its `‹ Insights` reopen pill,
+/// or `None` when idle or in Zen mode.
+pub fn render_floating_insights(
     app: &StudioApp,
     _window: &mut Window,
     cx: &mut Context<StudioApp>,
-) -> impl IntoElement {
-    let theme = cx.theme();
-    let kpi = compute_kpi_summary(app, cx);
+) -> Option<AnyElement> {
+    if app.zen_mode() {
+        return None;
+    }
+
+    let surface = StudioSurface::for_dark(app.is_dark());
+    let snap = app.latest_snapshot();
+
+    if app.insights_open() && (snap.is_some() || app.selected_station().is_some()) {
+        let stations = app
+            .loaded_instance()
+            .map_or(&[][..], |inst| inst.stations.as_ref().as_slice());
+
+        return Some(
+            v_flex()
+                .id("floating-insights-drawer")
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .absolute()
+                .top(px(68.0))
+                .right(px(16.0))
+                .bottom(px(70.0))
+                .w(px(296.0))
+                .p_3p5()
+                .gap_3()
+                .rounded_xl()
+                .bg(surface.panel_bg)
+                .border_1()
+                .border_color(surface.panel_border)
+                .shadow_lg()
+                .overflow_hidden()
+                .child(render_drawer_header(&surface, cx))
+                .child(render_convergence_section(snap, &surface))
+                .child(hairline_divider(&surface))
+                .child(render_spotlight_section(app, snap, stations, &surface, cx))
+                .child(hairline_divider(&surface))
+                .child(render_districts_list(app, snap, &surface, cx))
+                .into_any_element(),
+        );
+    }
+
+    if snap.is_some() {
+        let panel_hover = surface.panel_hover;
+        return Some(
+            div()
+                .id("reopen-insights-pill")
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .absolute()
+                .top(px(68.0))
+                .right(px(16.0))
+                .px_3()
+                .py_1p5()
+                .rounded_xl()
+                .bg(surface.panel_bg)
+                .border_1()
+                .border_color(surface.panel_border)
+                .shadow_lg()
+                .cursor_pointer()
+                .hover(move |s| s.bg(panel_hover))
+                .on_click(cx.listener(|this, _event, _window, cx| {
+                    this.set_insights_open(true, cx);
+                }))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(surface.text_primary)
+                        .child("‹ Insights"),
+                )
+                .into_any_element(),
+        );
+    }
+
+    None
+}
+
+fn hairline_divider(surface: &StudioSurface) -> impl IntoElement {
+    div().h(px(1.0)).w_full().bg(surface.divider)
+}
+
+fn render_drawer_header(surface: &StudioSurface, cx: &mut Context<StudioApp>) -> impl IntoElement {
+    let panel_hover = surface.panel_hover;
+    let text_primary = surface.text_primary;
 
     h_flex()
-        .w_full()
-        .px_3()
-        .py_2p5()
-        .gap_2p5()
-        .bg(theme.background)
-        .border_b_1()
-        .border_color(theme.border)
-        .child(kpi_card(
-            "Total Distance",
-            &kpi.dist_val,
-            &kpi.dist_sub,
-            None,
-            cx,
-        ))
-        .child(kpi_card(
-            "Improvement",
-            &kpi.imp_val,
-            &kpi.imp_sub,
-            kpi.imp_accent,
-            cx,
-        ))
-        .child(kpi_card(
-            "Avg / Max Radius",
-            &kpi.rad_val,
-            &kpi.rad_sub,
-            None,
-            cx,
-        ))
-        .child(kpi_card(
-            "Constraint Check",
-            &kpi.feas_val,
-            &kpi.feas_sub,
-            kpi.feas_accent,
-            cx,
-        ))
-        .child(kpi_card(
-            "Progress / Elapsed",
-            &kpi.prog_val,
-            &kpi.prog_sub,
-            kpi.prog_accent,
-            cx,
-        ))
-}
-
-fn kpi_card(
-    title: &str,
-    value: &str,
-    subtitle: &str,
-    accent: Option<Hsla>,
-    cx: &Context<StudioApp>,
-) -> impl IntoElement {
-    let theme = cx.theme();
-    let value_color = accent.unwrap_or(theme.foreground);
-
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .bg(theme.secondary.alpha(0.35))
-        .border_1()
-        .border_color(accent.map_or(theme.border, |c| c.alpha(0.45)))
-        .gap_0p5()
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(title.to_string()),
-        )
-        .child(
-            div()
-                .text_base()
-                .font_weight(FontWeight::BOLD)
-                .text_color(value_color)
-                .child(value.to_string()),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .truncate()
-                .child(subtitle.to_string()),
-        )
-}
-
-/// Renders the right inspector panel (~326px): convergence chart, selected
-/// district/station details, and scrollable K-district directory.
-pub fn render_inspector_panel(
-    app: &StudioApp,
-    _window: &mut Window,
-    cx: &mut Context<StudioApp>,
-) -> impl IntoElement {
-    let theme = cx.theme();
-    let snap = app.latest_snapshot();
-    let stations = app
-        .loaded_instance()
-        .map_or(&[][..], |inst| inst.stations.as_ref().as_slice());
-
-    v_flex()
-        .w(px(326.0))
-        .h_full()
-        .min_h_0()
         .flex_shrink_0()
-        .overflow_hidden()
-        .bg(theme.sidebar)
-        .border_l_1()
-        .border_color(theme.sidebar_border)
-        .p_3()
-        .gap_3()
-        .child(render_convergence_card(snap, cx))
-        .child(render_selection_inspector(app, snap, stations, cx))
-        .child(render_districts_list(app, snap, cx))
+        .justify_between()
+        .items_center()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(surface.text_primary)
+                .child("Run Insights"),
+        )
+        .child(
+            div()
+                .id("close-insights-btn")
+                .px_1p5()
+                .py_0p5()
+                .rounded_md()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(surface.text_muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(panel_hover).text_color(text_primary))
+                .on_click(cx.listener(|this, _event, _window, cx| {
+                    this.set_insights_open(false, cx);
+                }))
+                .child("×"),
+        )
 }
 
-fn render_convergence_card(
+fn render_convergence_section(
     snapshot: Option<&LiveRunSnapshot>,
-    cx: &Context<StudioApp>,
+    surface: &StudioSurface,
 ) -> impl IntoElement {
-    let theme = cx.theme();
     let points: Vec<ConvergencePoint> = snapshot.map_or_default(|s| s.convergence.clone());
-    let is_dark = theme.is_dark();
-    let line_color = theme.primary;
-    let improve_color = theme.success;
-    let muted_fg = theme.muted_foreground;
-    let grid_color = theme.border.alpha(0.6);
-    let card_bg = theme.secondary.alpha(0.28);
-
-    let header_delta = match (points.first(), points.last()) {
+    let delta_label = match (points.first(), points.last()) {
         (Some(first), Some(last)) if first.best_distance_m > 0 => {
             format!(
-                "{} -> {} m",
+                "{} m → {} m",
                 format_thousands(first.best_distance_m),
                 format_thousands(last.best_distance_m)
             )
         }
-        _ => "No trace yet".to_string(),
+        _ => "Awaiting trace".to_string(),
     };
+    let chart_surface = *surface;
 
     v_flex()
         .flex_shrink_0()
-        .p_2p5()
-        .rounded_md()
-        .bg(card_bg)
-        .border_1()
-        .border_color(theme.border)
-        .gap_2()
+        .gap_1p5()
         .child(
             h_flex()
                 .justify_between()
@@ -334,55 +160,33 @@ fn render_convergence_card(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.foreground)
-                        .child("Live Convergence"),
+                        .text_color(surface.text_muted)
+                        .child("CONVERGENCE"),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(header_delta),
+                        .text_color(surface.text_secondary)
+                        .child(delta_label),
                 ),
         )
         .child(
-            div()
-                .h(px(148.0))
-                .w_full()
-                .rounded_sm()
-                .bg(if is_dark {
-                    theme.background.alpha(0.65)
-                } else {
-                    theme.background
-                })
-                .child(
-                    canvas(
-                        move |_bounds, _window, _cx| (),
-                        move |bounds, (), window, cx| {
-                            paint_convergence_chart(
-                                bounds,
-                                &points,
-                                line_color,
-                                improve_color,
-                                muted_fg,
-                                grid_color,
-                                window,
-                                cx,
-                            );
-                        },
-                    )
-                    .size_full(),
-                ),
+            div().h(px(108.0)).w_full().child(
+                canvas(
+                    move |_bounds, _window, _cx| (),
+                    move |bounds, (), window, cx| {
+                        paint_convergence_chart(bounds, &points, &chart_surface, window, cx);
+                    },
+                )
+                .size_full(),
+            ),
         )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_convergence_chart(
     bounds: Bounds<Pixels>,
     points: &[ConvergencePoint],
-    line_color: Hsla,
-    improve_color: Hsla,
-    label_color: Hsla,
-    grid_color: Hsla,
+    surface: &StudioSurface,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -394,10 +198,10 @@ fn paint_convergence_chart(
         return;
     }
 
-    let pad_l = 10.0;
-    let pad_r = 10.0;
-    let pad_t = 18.0;
-    let pad_b = 18.0;
+    let pad_l = 4.0;
+    let pad_r = 4.0;
+    let pad_t = 16.0;
+    let pad_b = 16.0;
     let plot_w = (width - pad_l - pad_r).max(1.0);
     let plot_h = (height - pad_t - pad_b).max(1.0);
 
@@ -407,16 +211,16 @@ fn paint_convergence_chart(
         grid.move_to(point(px(origin_x + pad_l), px(y)));
         grid.line_to(point(px(origin_x + width - pad_r), px(y)));
         if let Ok(path) = grid.build() {
-            window.paint_path(path, grid_color);
+            window.paint_path(path, surface.divider);
         }
     }
 
     if points.is_empty() {
         paint_chart_text(
-            "Run optimizer to trace VNS iterations",
-            origin_x + width * 0.5 - 96.0,
-            origin_y + height * 0.5 - 7.0,
-            label_color,
+            "Waiting for solver iterations…",
+            origin_x + width * 0.5 - 74.0,
+            origin_y + height * 0.5 - 6.0,
+            surface.text_muted,
             window,
             cx,
         );
@@ -424,19 +228,7 @@ fn paint_convergence_chart(
     }
 
     paint_convergence_series(
-        points,
-        origin_x,
-        origin_y,
-        height,
-        pad_l,
-        pad_t,
-        plot_w,
-        plot_h,
-        line_color,
-        improve_color,
-        label_color,
-        window,
-        cx,
+        points, origin_x, origin_y, height, pad_l, pad_t, plot_w, plot_h, surface, window, cx,
     );
 }
 
@@ -454,9 +246,7 @@ fn paint_convergence_series(
     pad_t: f32,
     plot_w: f32,
     plot_h: f32,
-    line_color: Hsla,
-    improve_color: Hsla,
-    label_color: Hsla,
+    surface: &StudioSurface,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -496,7 +286,7 @@ fn paint_convergence_series(
         }
         area.close();
         if let Ok(path) = area.build() {
-            window.paint_path(path, line_color.alpha(0.16));
+            window.paint_path(path, surface.accent.alpha(0.16));
         }
 
         let mut stroke = PathBuilder::stroke(px(2.0));
@@ -505,13 +295,17 @@ fn paint_convergence_series(
             stroke.line_to(point(px(sx), px(sy)));
         }
         if let Ok(path) = stroke.build() {
-            window.paint_path(path, line_color);
+            window.paint_path(path, surface.accent);
         }
     }
 
     for &(sx, sy, improved) in &coords {
-        let r = if improved { 3.2 } else { 2.0 };
-        let dot_color = if improved { improve_color } else { line_color };
+        let r = if improved { 3.0 } else { 1.8 };
+        let dot_color = if improved {
+            surface.accent
+        } else {
+            surface.accent.alpha(0.65)
+        };
         window.paint_quad(quad(
             Bounds::from_corners(point(px(sx - r), px(sy - r)), point(px(sx + r), px(sy + r))),
             px(r),
@@ -525,16 +319,16 @@ fn paint_convergence_series(
     paint_chart_text(
         &format!("{} m", format_thousands(max_val)),
         origin_x + pad_l,
-        origin_y + 3.0,
-        label_color,
+        origin_y + 2.0,
+        surface.text_muted,
         window,
         cx,
     );
     paint_chart_text(
         &format!("{} m", format_thousands(min_val)),
         origin_x + pad_l,
-        origin_y + height - 15.0,
-        label_color,
+        origin_y + height - 13.0,
+        surface.text_muted,
         window,
         cx,
     );
@@ -566,141 +360,53 @@ fn paint_chart_text(text: &str, x: f32, y: f32, color: Hsla, window: &mut Window
     );
 }
 
-fn render_selection_inspector(
+fn render_spotlight_section(
     app: &StudioApp,
     snapshot: Option<&LiveRunSnapshot>,
     stations: &[Station],
+    surface: &StudioSurface,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
-    let theme = cx.theme();
-    let card = v_flex()
-        .flex_shrink_0()
-        .p_2p5()
-        .rounded_md()
-        .bg(theme.secondary.alpha(0.28))
-        .border_1()
-        .border_color(theme.border)
-        .gap_2();
-
     if let (Some(sol), Some(d_idx)) = (snapshot.map(|s| &s.solution), app.selected_district()) {
         if let Some(district) = sol.districts.get(d_idx) {
-            return card.child(render_district_detail(
+            return render_district_spotlight(
                 d_idx,
                 district,
                 app.params().balance_alpha,
+                surface,
                 cx,
-            ));
+            )
+            .into_any_element();
         }
     }
 
     if let Some(st_idx) = app.selected_station() {
         if let Some(station) = stations.get(st_idx) {
-            return card.child(render_station_detail(station, cx));
+            return render_station_spotlight(station, surface, cx).into_any_element();
         }
     }
 
-    card.child(
-        div()
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.foreground)
-            .child("Inspector"),
-    )
-    .child(
-        div()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .child("Click any station on the map or a district row below to inspect hub, balance ratio, and priority tiers."),
-    )
+    div()
+        .flex_shrink_0()
+        .py_1()
+        .text_xs()
+        .text_color(surface.text_muted)
+        .child("Click any district or station to spotlight")
+        .into_any_element()
 }
 
-#[allow(clippy::cast_precision_loss)]
-fn render_tier_bars(district: &District, cx: &Context<StudioApp>) -> impl IntoElement {
-    let theme = cx.theme();
-    let total_members = district.station_count().max(1) as f32;
-    let tiers = [
-        (
-            bss_domain::PriorityTier::Tier1,
-            "T1",
-            district.priority_distribution[0],
-        ),
-        (
-            bss_domain::PriorityTier::Tier2,
-            "T2",
-            district.priority_distribution[1],
-        ),
-        (
-            bss_domain::PriorityTier::Tier3,
-            "T3",
-            district.priority_distribution[2],
-        ),
-        (
-            bss_domain::PriorityTier::Tier4,
-            "T4",
-            district.priority_distribution[3],
-        ),
-    ];
-
-    let mut tier_bars = h_flex().gap_1p5().w_full();
-    for (tier, label, count) in tiers {
-        let pct = (count as f32 / total_members).clamp(0.0, 1.0);
-        let tier_col = priority_color(tier);
-        tier_bars = tier_bars.child(
-            v_flex()
-                .flex_1()
-                .gap_0p5()
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(label),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.foreground)
-                                .child(format!("{count}")),
-                        ),
-                )
-                .child(
-                    div()
-                        .h(px(5.0))
-                        .w_full()
-                        .rounded_full()
-                        .bg(theme.border)
-                        .child(
-                            div()
-                                .h_full()
-                                .w(gpui_kit::relative(pct))
-                                .rounded_full()
-                                .bg(tier_col),
-                        ),
-                ),
-        );
-    }
-    tier_bars
-}
-
-fn render_district_detail(
+fn render_district_spotlight(
     d_idx: usize,
     district: &District,
     target_alpha: f64,
+    surface: &StudioSurface,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
-    let theme = cx.theme();
     let color = district_color(d_idx);
-    let ratio = if district.total_flow > 0 {
-        f64::from(district.net_flow.0.abs()) / f64::from(district.total_flow)
-    } else {
-        0.0
-    };
-    let ratio_ok = ratio <= target_alpha + 1e-6;
+    let text_primary = surface.text_primary;
 
     v_flex()
+        .flex_shrink_0()
         .gap_2()
         .child(
             h_flex()
@@ -710,14 +416,14 @@ fn render_district_detail(
                     h_flex()
                         .gap_1p5()
                         .items_center()
-                        .child(div().size(px(10.0)).rounded_full().bg(color))
+                        .child(div().size(px(9.0)).rounded_full().bg(color))
                         .child(
                             div()
                                 .text_xs()
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(theme.foreground)
+                                .text_color(surface.text_primary)
                                 .child(format!(
-                                    "District #{} • Hub #{}",
+                                    "District #{} · Hub #{}",
                                     d_idx + 1,
                                     district.hub_id.0
                                 )),
@@ -725,12 +431,13 @@ fn render_district_detail(
                 )
                 .child(
                     div()
-                        .id("clear-district-selection")
+                        .id("clear-spotlight-btn")
                         .text_xs()
-                        .text_color(theme.muted_foreground)
+                        .text_color(surface.text_muted)
                         .cursor_pointer()
+                        .hover(move |s| s.text_color(text_primary))
                         .on_click(cx.listener(|this, _event, _window, cx| {
-                            this.select_district(None, cx);
+                            this.clear_selection(cx);
                         }))
                         .child("Clear"),
                 ),
@@ -741,15 +448,44 @@ fn render_district_detail(
                 .child(mini_stat(
                     "Stations",
                     &format!("{}", district.station_count()),
-                    cx,
+                    surface,
                 ))
-                .child(mini_stat("Net Flow", &format!("{}", district.net_flow), cx))
+                .child(mini_stat(
+                    "Net Flow",
+                    &format!("{}", district.net_flow),
+                    surface,
+                ))
                 .child(mini_stat(
                     "Max Radius",
                     &format!("{} m", district.max_radius.0),
-                    cx,
+                    surface,
                 )),
         )
+        .child(render_balance_meter(district, target_alpha, surface))
+        .child(render_tier_proportion_bar(district, surface))
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn render_balance_meter(
+    district: &District,
+    target_alpha: f64,
+    surface: &StudioSurface,
+) -> impl IntoElement {
+    let ratio = if district.total_flow > 0 {
+        f64::from(district.net_flow.0.abs()) / f64::from(district.total_flow)
+    } else {
+        0.0
+    };
+    let ratio_ok = ratio <= target_alpha + 1e-6;
+    let meter_fill = ((ratio / target_alpha.max(0.01)) as f32).clamp(0.0, 1.0);
+    let bar_color = if ratio_ok {
+        surface.accent
+    } else {
+        surface.danger
+    };
+
+    v_flex()
+        .gap_1()
         .child(
             h_flex()
                 .justify_between()
@@ -757,178 +493,167 @@ fn render_district_detail(
                 .child(
                     div()
                         .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(format!("Total flow: {}", district.total_flow)),
+                        .text_color(surface.text_muted)
+                        .child("Balance vs α"),
                 )
                 .child(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if ratio_ok {
-                            theme.success
-                        } else {
-                            theme.danger
-                        })
-                        .child(format!("Balance {ratio:.3} / α={target_alpha:.2}")),
+                        .text_color(bar_color)
+                        .child(format!("{ratio:.3} / {target_alpha:.2}")),
                 ),
         )
-        .child(render_tier_bars(district, cx))
-}
-
-fn render_station_detail(station: &Station, cx: &Context<StudioApp>) -> impl IntoElement {
-    let theme = cx.theme();
-    v_flex()
-        .gap_1p5()
         .child(
             div()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.foreground)
-                .child(format!(
-                    "Station #{} • {:?}",
-                    station.id.0, station.priority
-                )),
+                .h(px(4.0))
+                .w_full()
+                .rounded_full()
+                .bg(surface.divider)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(meter_fill))
+                        .rounded_full()
+                        .bg(bar_color),
+                ),
+        )
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn render_tier_proportion_bar(district: &District, surface: &StudioSurface) -> impl IntoElement {
+    let total = district.station_count().max(1) as f32;
+    let tiers = [
+        (PriorityTier::Tier1, "T1", district.priority_distribution[0]),
+        (PriorityTier::Tier2, "T2", district.priority_distribution[1]),
+        (PriorityTier::Tier3, "T3", district.priority_distribution[2]),
+        (PriorityTier::Tier4, "T4", district.priority_distribution[3]),
+    ];
+
+    let mut bar = h_flex()
+        .h(px(6.0))
+        .w_full()
+        .rounded_full()
+        .overflow_hidden()
+        .bg(surface.divider);
+
+    let mut legend = h_flex().justify_between().items_center();
+
+    for (tier, label, count) in tiers {
+        if count > 0 {
+            let pct = (count as f32 / total).clamp(0.0, 1.0);
+            bar = bar.child(div().h_full().w(relative(pct)).bg(priority_color(tier)));
+        }
+        legend = legend.child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .child(div().size(px(6.0)).rounded_full().bg(priority_color(tier)))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(surface.text_muted)
+                        .child(format!("{label} {count}")),
+                ),
+        );
+    }
+
+    v_flex().gap_1().child(bar).child(legend)
+}
+
+fn render_station_spotlight(
+    station: &Station,
+    surface: &StudioSurface,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    let text_primary = surface.text_primary;
+
+    v_flex()
+        .flex_shrink_0()
+        .gap_1p5()
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(surface.text_primary)
+                        .child(format!(
+                            "Station #{} · {:?}",
+                            station.id.0, station.priority
+                        )),
+                )
+                .child(
+                    div()
+                        .id("clear-station-spotlight-btn")
+                        .text_xs()
+                        .text_color(surface.text_muted)
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(text_primary))
+                        .on_click(cx.listener(|this, _event, _window, cx| {
+                            this.clear_selection(cx);
+                        }))
+                        .child("Clear"),
+                ),
         )
         .child(
             h_flex()
                 .justify_between()
-                .child(mini_stat("Returns r+", &format!("{}", station.r_plus), cx))
-                .child(mini_stat("Pickups r-", &format!("{}", station.r_minus), cx))
+                .child(mini_stat(
+                    "Returns r+",
+                    &format!("{}", station.r_plus),
+                    surface,
+                ))
+                .child(mini_stat(
+                    "Pickups r-",
+                    &format!("{}", station.r_minus),
+                    surface,
+                ))
                 .child(mini_stat(
                     "Net Flow",
                     &format!("{}", station.net_flow()),
-                    cx,
+                    surface,
                 )),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(theme.muted_foreground)
+                .text_color(surface.text_muted)
                 .child(format!("Coords: {:.4}, {:.4}", station.lat, station.lon)),
         )
 }
 
-fn mini_stat(label: &str, value: &str, cx: &Context<StudioApp>) -> impl IntoElement {
-    let theme = cx.theme();
+fn mini_stat(label: &str, value: &str, surface: &StudioSurface) -> impl IntoElement {
     v_flex()
         .gap_0p5()
         .child(
             div()
                 .text_xs()
-                .text_color(theme.muted_foreground)
+                .text_color(surface.text_muted)
                 .child(label.to_string()),
         )
         .child(
             div()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.foreground)
+                .text_color(surface.text_primary)
                 .child(value.to_string()),
-        )
-}
-
-fn render_district_row(
-    d_idx: usize,
-    district: &District,
-    is_selected: bool,
-    target_alpha: f64,
-    cx: &mut Context<StudioApp>,
-) -> impl IntoElement {
-    let theme = cx.theme();
-    let color = district_color(d_idx);
-    let ratio = if district.total_flow > 0 {
-        f64::from(district.net_flow.0.abs()) / f64::from(district.total_flow)
-    } else {
-        0.0
-    };
-
-    let row_bg = if is_selected {
-        theme.primary.alpha(0.16)
-    } else {
-        theme.background.alpha(0.45)
-    };
-    let row_border = if is_selected {
-        theme.primary
-    } else {
-        theme.border.alpha(0.55)
-    };
-    let ratio_color = if ratio <= target_alpha + 1e-6 {
-        theme.muted_foreground
-    } else {
-        theme.danger
-    };
-
-    div()
-        .id(("district-row", d_idx))
-        .px_2()
-        .py_1p5()
-        .rounded_sm()
-        .border_1()
-        .border_color(row_border)
-        .bg(row_bg)
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _event, _window, cx| {
-            let next = if this.selected_district() == Some(d_idx) {
-                None
-            } else {
-                Some(d_idx)
-            };
-            this.select_district(next, cx);
-        }))
-        .child(
-            h_flex()
-                .justify_between()
-                .items_center()
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .items_center()
-                        .child(div().size(px(8.0)).rounded_full().bg(color))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.foreground)
-                                .child(format!("D{} • Hub #{}", d_idx + 1, district.hub_id.0)),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(format!("{} st", district.station_count())),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(ratio_color)
-                                .child(format!("α={ratio:.2}")),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(format!("{}m", district.max_radius.0)),
-                        ),
-                ),
         )
 }
 
 fn render_districts_list(
     app: &StudioApp,
     snapshot: Option<&LiveRunSnapshot>,
+    surface: &StudioSurface,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
-    let muted_fg = cx.theme().muted_foreground;
-    let primary = cx.theme().primary;
     let selected = app.selected_district();
     let target_alpha = app.params().balance_alpha;
 
-    let mut body = v_flex().gap_1();
+    let mut body = v_flex().gap_0p5();
     if let Some(sol) = snapshot.map(|s| &s.solution) {
         for (d_idx, district) in sol.districts.iter().enumerate() {
             body = body.child(render_district_row(
@@ -936,16 +661,17 @@ fn render_districts_list(
                 district,
                 selected == Some(d_idx),
                 target_alpha,
+                surface,
                 cx,
             ));
         }
     } else {
         body = body.child(
             div()
-                .p_2()
+                .py_2()
                 .text_xs()
-                .text_color(muted_fg)
-                .child("District breakdown appears once a solution is computed."),
+                .text_color(surface.text_muted)
+                .child("District breakdown appears once solved."),
         );
     }
 
@@ -963,14 +689,14 @@ fn render_districts_list(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(muted_fg)
+                        .text_color(surface.text_muted)
                         .child(format!("DISTRICTS ({count_label})")),
                 )
                 .children(selected.map(|_| {
                     div()
                         .id("show-all-districts")
                         .text_xs()
-                        .text_color(primary)
+                        .text_color(surface.accent)
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _event, _window, cx| {
                             this.select_district(None, cx);
@@ -988,6 +714,89 @@ fn render_districts_list(
         )
 }
 
+fn render_district_row(
+    d_idx: usize,
+    district: &District,
+    is_selected: bool,
+    target_alpha: f64,
+    surface: &StudioSurface,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    let color = district_color(d_idx);
+    let panel_hover = surface.panel_hover;
+    let ratio = if district.total_flow > 0 {
+        f64::from(district.net_flow.0.abs()) / f64::from(district.total_flow)
+    } else {
+        0.0
+    };
+    let ratio_color = if ratio <= target_alpha + 1e-6 {
+        surface.text_secondary
+    } else {
+        surface.danger
+    };
+    let km = f64::from(district.max_radius.0) / 1000.0;
+
+    let mut row = h_flex()
+        .id(("district-row", d_idx))
+        .px_2()
+        .py_1p5()
+        .rounded_lg()
+        .justify_between()
+        .items_center()
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _event, _window, cx| {
+            let next = if this.selected_district() == Some(d_idx) {
+                None
+            } else {
+                Some(d_idx)
+            };
+            this.select_district(next, cx);
+        }));
+
+    if is_selected {
+        row = row.bg(surface.accent_soft);
+    } else {
+        row = row.hover(move |s| s.bg(panel_hover));
+    }
+
+    row.child(
+        h_flex()
+            .gap_1p5()
+            .items_center()
+            .child(div().size(px(8.0)).rounded_full().bg(color))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(surface.text_primary)
+                    .child(format!("D{} · #{}", d_idx + 1, district.hub_id.0)),
+            ),
+    )
+    .child(
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(surface.text_muted)
+                    .child(format!("{} st", district.station_count())),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(ratio_color)
+                    .child(format!("α {ratio:.2}")),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(surface.text_muted)
+                    .child(format!("{km:.1} km")),
+            ),
+    )
+}
+
 pub(crate) fn format_thousands(value: u32) -> String {
     let raw = value.to_string();
     let mut out = String::with_capacity(raw.len() + raw.len() / 3);
@@ -1000,7 +809,7 @@ pub(crate) fn format_thousands(value: u32) -> String {
     out.chars().rev().collect()
 }
 
-fn truncate_label(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_label(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
     }
