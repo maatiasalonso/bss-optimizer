@@ -21,10 +21,51 @@ const BOUNDS_PADDING_RATIO: f64 = 0.08;
 const HOVER_HIT_RADIUS_PX: f32 = 12.0;
 const DRAG_THRESHOLD_PX: f32 = 3.0;
 const SCROLL_LINES_TO_PX: f32 = 24.0;
-const MAX_SCALE_BAR_PX: f32 = 140.0;
+const MAX_SCALE_BAR_PX: f32 = 110.0;
+const ZOOM_BUTTON_STEP: f32 = 1.35;
+const FALLBACK_CANVAS_WIDTH_PX: f32 = 800.0;
+const FALLBACK_CANVAS_HEIGHT_PX: f32 = 600.0;
+const LABEL_COLLISION_PADDING_PX: f32 = 10.0;
 const GRID_STEP_COARSE_DEG: f64 = 0.02;
 const GRID_STEP_MEDIUM_DEG: f64 = 0.01;
 const GRID_STEP_FINE_DEG: f64 = 0.005;
+
+/// Axis-aligned screen-space bounding box for collision-filtered map labels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScreenLabelRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Filters candidate screen-space label rectangles in priority order, dropping
+/// any candidate whose `padding_px`-expanded box overlaps an already-accepted
+/// label. Returns the indices of accepted labels in original order.
+#[must_use]
+pub fn filter_non_overlapping_labels(
+    candidates: &[ScreenLabelRect],
+    padding_px: f32,
+) -> Vec<usize> {
+    let pad = padding_px.max(0.0);
+    let mut accepted_indices = Vec::with_capacity(candidates.len());
+    let mut accepted_boxes: Vec<ScreenLabelRect> = Vec::with_capacity(candidates.len());
+
+    for (idx, candidate) in candidates.iter().enumerate() {
+        let overlaps = accepted_boxes.iter().any(|existing| {
+            candidate.x < existing.x + existing.width + pad
+                && existing.x < candidate.x + candidate.width + pad
+                && candidate.y < existing.y + existing.height + pad
+                && existing.y < candidate.y + candidate.height + pad
+        });
+        if !overlaps {
+            accepted_boxes.push(*candidate);
+            accepted_indices.push(idx);
+        }
+    }
+
+    accepted_indices
+}
 
 /// Immutable snapshot of map inputs rendered by [`MapCanvasView`].
 #[derive(Debug, Clone, Default)]
@@ -123,6 +164,37 @@ impl MapCanvasView {
     /// Resets pan and zoom to fit the dataset bounds and triggers a re-render.
     pub fn reset_view(&mut self, cx: &mut Context<Self>) {
         self.viewport.fit_to_bounds();
+        cx.notify();
+    }
+
+    /// Zooms in centered on the active canvas viewport.
+    pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
+        self.zoom_centered(ZOOM_BUTTON_STEP, cx);
+    }
+
+    /// Zooms out centered on the active canvas viewport.
+    pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
+        self.zoom_centered(1.0 / ZOOM_BUTTON_STEP, cx);
+    }
+
+    /// Returns the current zoom multiplier.
+    #[must_use]
+    pub fn zoom_level(&self) -> f32 {
+        self.viewport.zoom
+    }
+
+    fn zoom_centered(&mut self, factor: f32, cx: &mut Context<Self>) {
+        let (width, height) = self.last_canvas_bounds.get().map_or(
+            (FALLBACK_CANVAS_WIDTH_PX, FALLBACK_CANVAS_HEIGHT_PX),
+            |bounds| {
+                (
+                    f32::from(bounds.size.width).max(1.0),
+                    f32::from(bounds.size.height).max(1.0),
+                )
+            },
+        );
+        self.viewport
+            .zoom_at_cursor(factor, width * 0.5, height * 0.5, width, height);
         cx.notify();
     }
 
@@ -364,10 +436,6 @@ fn paint_map_scene(
         return;
     };
 
-    if prepared.data.show_labels {
-        paint_neighborhood_labels(bounds, proj, viewport, &palette, window, cx);
-    }
-
     if let Some(solution) = prepared.data.solution.as_ref() {
         if prepared.data.show_hulls {
             paint_district_hulls(
@@ -399,6 +467,10 @@ fn paint_map_scene(
             &palette,
             window,
         );
+    }
+
+    if prepared.data.show_labels {
+        paint_neighborhood_labels(bounds, proj, viewport, &palette, window, cx);
     }
 
     paint_scale_bar_overlay(bounds, proj, viewport, &palette, window, cx);
@@ -489,16 +561,18 @@ fn paint_neighborhood_labels(
         weight: FontWeight::SEMIBOLD,
         ..Font::default()
     };
-    let font_size = px(11.0);
-    let line_height = px(14.0);
-    let align_width = px(140.0);
+    let font_size = px(10.0);
+    let line_height = px(13.0);
+    let pill_pad_x = 7.0;
+    let pill_pad_y = 2.5;
+    let pill_h = 13.0 + pill_pad_y * 2.0;
+
+    let mut candidate_rects = Vec::new();
+    let mut candidate_shaped = Vec::new();
 
     for label in visible_neighborhoods(&projection.bounds()) {
         let (wx, wy) = projection.project(label.lat, label.lon);
         let (sx, sy) = viewport.world_to_screen(wx, wy, width, height);
-        if sx < 24.0 || sx > width - 24.0 || sy < 14.0 || sy > height - 14.0 {
-            continue;
-        }
 
         let text: SharedString = label.name.to_uppercase().into();
         let run = TextRun {
@@ -512,11 +586,48 @@ fn paint_neighborhood_labels(
         let shaped = window
             .text_system()
             .shape_line(text, font_size, &[run], None);
+        let pill_w = f32::from(shaped.width()) + pill_pad_x * 2.0;
+        let pill_x = origin_x + sx - pill_w * 0.5;
+        let pill_y = origin_y + sy - pill_h * 0.5;
+
+        if pill_x < origin_x + 12.0
+            || pill_x + pill_w > origin_x + width - 12.0
+            || pill_y < origin_y + 12.0
+            || pill_y + pill_h > origin_y + height - 12.0
+        {
+            continue;
+        }
+
+        candidate_rects.push(ScreenLabelRect {
+            x: pill_x,
+            y: pill_y,
+            width: pill_w,
+            height: pill_h,
+        });
+        candidate_shaped.push(shaped);
+    }
+
+    for idx in filter_non_overlapping_labels(&candidate_rects, LABEL_COLLISION_PADDING_PX) {
+        let rect = candidate_rects[idx];
+        let shaped = &candidate_shaped[idx];
+
+        window.paint_quad(quad(
+            Bounds::from_corners(
+                point(px(rect.x), px(rect.y)),
+                point(px(rect.x + rect.width), px(rect.y + rect.height)),
+            ),
+            px(rect.height * 0.5),
+            palette.label_pill_bg,
+            px(1.0),
+            palette.label_pill_border,
+            BorderStyle::Solid,
+        ));
+
         let _ = shaped.paint(
-            point(px(origin_x + sx - 70.0), px(origin_y + sy - 7.0)),
+            point(px(rect.x + pill_pad_x), px(rect.y + pill_pad_y)),
             line_height,
-            TextAlign::Center,
-            Some(align_width),
+            TextAlign::Left,
+            None,
             window,
             cx,
         );
@@ -681,6 +792,7 @@ fn paint_stations(
     let max_y = f32::from(bounds.origin.y + bounds.size.height) + 18.0;
     let zoom_scale = viewport.zoom.sqrt().clamp(0.85, 1.45);
     let max_act = (prepared.max_activity as f32).max(1.0);
+    let is_idle = prepared.data.solution.is_none();
 
     for (idx, station) in prepared.data.stations.iter().enumerate() {
         let Some(&(sx, sy)) = prepared.screen_points.get(idx) else {
@@ -697,14 +809,38 @@ fn paint_stations(
             MapColorMode::NetFlow => net_flow_color(station.net_flow(), prepared.max_abs_flow),
         };
 
-        if let (Some(sel), Some(d_idx)) = (prepared.data.selected_district, district_idx) {
-            if sel != d_idx {
-                color = color.alpha(0.32);
-            }
+        let is_dimmed = !is_idle
+            && prepared
+                .data
+                .selected_district
+                .is_some_and(|sel| district_idx != Some(sel));
+        if is_dimmed {
+            color = color.alpha(0.24);
         }
 
         let activity_ratio = (station.total_activity().max(0) as f32 / max_act).clamp(0.0, 1.0);
-        let mut radius = (3.2 + 2.0 * activity_ratio) * zoom_scale;
+        let mut radius = if is_idle {
+            (2.6 + 2.6 * activity_ratio) * zoom_scale
+        } else {
+            (3.0 + 2.0 * activity_ratio) * zoom_scale
+        };
+
+        if is_idle {
+            let glow_r = radius + (2.2 + 5.2 * activity_ratio) * zoom_scale;
+            let glow_alpha = palette.idle_station_glow.a * (0.25 + 0.75 * activity_ratio);
+            window.paint_quad(quad(
+                Bounds::from_corners(
+                    point(px(sx - glow_r), px(sy - glow_r)),
+                    point(px(sx + glow_r), px(sy + glow_r)),
+                ),
+                px(glow_r),
+                palette.idle_station_glow.alpha(glow_alpha),
+                px(0.0),
+                Hsla::transparent_black(),
+                BorderStyle::Solid,
+            ));
+        }
+
         let is_hovered = prepared.data.hovered_station == Some(idx);
 
         if is_hovered {
@@ -723,6 +859,12 @@ fn paint_stations(
             ));
         }
 
+        let outline_color = if is_dimmed {
+            palette.station_outline.alpha(0.24)
+        } else {
+            palette.station_outline
+        };
+
         window.paint_quad(quad(
             Bounds::from_corners(
                 point(px(sx - radius), px(sy - radius)),
@@ -731,7 +873,7 @@ fn paint_stations(
             px(radius),
             color,
             px(1.0),
-            palette.station_outline,
+            outline_color,
             BorderStyle::Solid,
         ));
     }
@@ -818,7 +960,7 @@ fn paint_scale_bar_overlay(
 ) {
     let width = f32::from(bounds.size.width);
     let height = f32::from(bounds.size.height);
-    if width < 160.0 || height < 80.0 {
+    if width < 260.0 || height < 80.0 {
         return;
     }
 
@@ -826,25 +968,15 @@ fn paint_scale_bar_overlay(
     let origin_x = f32::from(bounds.origin.x);
     let origin_y = f32::from(bounds.origin.y);
 
-    let zoom_text: SharedString = format!("{:.1}x  •  Double-click to reset", viewport.zoom).into();
     let label_text: SharedString = scale_bar.label.into();
-
     let font = Font {
         weight: FontWeight::MEDIUM,
         ..Font::default()
     };
     let label_run = TextRun {
         len: label_text.len(),
-        font: font.clone(),
-        color: palette.scale_bar_fg,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let zoom_run = TextRun {
-        len: zoom_text.len(),
         font,
-        color: palette.tooltip_muted_fg,
+        color: palette.scale_bar_fg,
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -852,33 +984,28 @@ fn paint_scale_bar_overlay(
 
     let shaped_label = window
         .text_system()
-        .shape_line(label_text, px(11.0), &[label_run], None);
-    let shaped_zoom = window
-        .text_system()
-        .shape_line(zoom_text, px(10.5), &[zoom_run], None);
+        .shape_line(label_text, px(10.5), &[label_run], None);
 
-    let content_w = (scale_bar.width_px + f32::from(shaped_label.width()) + 8.0)
-        .max(f32::from(shaped_zoom.width()));
-    let pill_w = content_w + 22.0;
-    let pill_h = 40.0;
-    let pill_x = origin_x + 14.0;
-    let pill_y = origin_y + height - pill_h - 14.0;
+    let pill_w = scale_bar.width_px + f32::from(shaped_label.width()) + 24.0;
+    let pill_h = 26.0;
+    let pill_x = origin_x + 126.0;
+    let pill_y = origin_y + height - 42.0;
 
     window.paint_quad(quad(
         Bounds::from_corners(
             point(px(pill_x), px(pill_y)),
             point(px(pill_x + pill_w), px(pill_y + pill_h)),
         ),
-        px(8.0),
+        px(7.0),
         palette.scale_bar_bg,
         px(1.0),
         palette.scale_bar_border,
         BorderStyle::Solid,
     ));
 
-    let bar_x = pill_x + 11.0;
-    let bar_y = pill_y + 15.0;
-    let mut bar_builder = PathBuilder::stroke(px(2.0));
+    let bar_x = pill_x + 9.0;
+    let bar_y = origin_y + height - 25.0;
+    let mut bar_builder = PathBuilder::stroke(px(1.5));
     bar_builder.move_to(point(px(bar_x), px(bar_y - 4.0)));
     bar_builder.line_to(point(px(bar_x), px(bar_y)));
     bar_builder.line_to(point(px(bar_x + scale_bar.width_px), px(bar_y)));
@@ -888,15 +1015,7 @@ fn paint_scale_bar_overlay(
     }
 
     let _ = shaped_label.paint(
-        point(px(bar_x + scale_bar.width_px + 7.0), px(pill_y + 5.0)),
-        px(14.0),
-        TextAlign::Left,
-        None,
-        window,
-        cx,
-    );
-    let _ = shaped_zoom.paint(
-        point(px(bar_x), px(pill_y + 21.0)),
+        point(px(bar_x + scale_bar.width_px + 6.0), px(pill_y + 6.0)),
         px(14.0),
         TextAlign::Left,
         None,
@@ -1023,7 +1142,7 @@ fn paint_hover_tooltip(
             point(px(tip_x), px(tip_y)),
             point(px(tip_x + tooltip_w), px(tip_y + tooltip_h)),
         ),
-        px(8.0),
+        px(10.0),
         palette.tooltip_bg,
         px(1.0),
         palette.tooltip_border,
@@ -1041,5 +1160,94 @@ fn paint_hover_tooltip(
             cx,
         );
         row_y += row_h;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::geometry::CDMX_NEIGHBORHOODS;
+
+    fn rects_overlap(a: ScreenLabelRect, b: ScreenLabelRect) -> bool {
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    }
+
+    #[test]
+    fn filter_non_overlapping_labels_deduplicates_collisions_and_keeps_separated() {
+        let candidates = [
+            ScreenLabelRect {
+                x: 100.0,
+                y: 100.0,
+                width: 70.0,
+                height: 18.0,
+            },
+            // Overlaps first within 10px padding.
+            ScreenLabelRect {
+                x: 175.0,
+                y: 104.0,
+                width: 60.0,
+                height: 18.0,
+            },
+            // Clearly separated horizontally (> 10px gap).
+            ScreenLabelRect {
+                x: 200.0,
+                y: 100.0,
+                width: 60.0,
+                height: 18.0,
+            },
+        ];
+
+        assert_eq!(filter_non_overlapping_labels(&candidates, 10.0), vec![0, 2]);
+        assert_eq!(filter_non_overlapping_labels(&candidates, 2.0), vec![0, 1]);
+    }
+
+    #[test]
+    fn filter_non_overlapping_labels_deduplicates_cdmx_cluster_at_1x_and_reveals_on_zoom() {
+        let bounds = GeoBounds {
+            min_lat: 19.36,
+            max_lat: 19.45,
+            min_lon: -99.21,
+            max_lon: -99.13,
+        };
+        let projection = GeoProjection::from_bounds(bounds);
+        let canvas_w = 900.0_f32;
+        let canvas_h = 700.0_f32;
+        let pill_h = 18.0_f32;
+
+        let build_rects = |zoom: f32| -> Vec<ScreenLabelRect> {
+            let viewport = MapViewport {
+                zoom,
+                pan_x: 0.0,
+                pan_y: 0.0,
+            };
+            visible_neighborhoods(&bounds)
+                .into_iter()
+                .map(|label| {
+                    let (wx, wy) = projection.project(label.lat, label.lon);
+                    let (sx, sy) = viewport.world_to_screen(wx, wy, canvas_w, canvas_h);
+                    #[allow(clippy::cast_precision_loss)]
+                    let pill_w = (label.name.len() as f32) * 6.5 + 14.0;
+                    ScreenLabelRect {
+                        x: sx - pill_w * 0.5,
+                        y: sy - pill_h * 0.5,
+                        width: pill_w,
+                        height: pill_h,
+                    }
+                })
+                .collect()
+        };
+
+        let rects_1x = build_rects(1.0);
+        let kept_1x = filter_non_overlapping_labels(&rects_1x, LABEL_COLLISION_PADDING_PX);
+        assert!(kept_1x.len() < rects_1x.len());
+        for i in 0..kept_1x.len() {
+            for j in (i + 1)..kept_1x.len() {
+                assert!(!rects_overlap(rects_1x[kept_1x[i]], rects_1x[kept_1x[j]]));
+            }
+        }
+
+        let rects_zoomed = build_rects(4.5);
+        let kept_zoomed = filter_non_overlapping_labels(&rects_zoomed, LABEL_COLLISION_PADDING_PX);
+        assert_eq!(kept_zoomed.len(), CDMX_NEIGHBORHOODS.len());
     }
 }
