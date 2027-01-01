@@ -4,7 +4,8 @@ pub mod paper_grid;
 
 pub use benchmark::{BenchmarkConfig, BenchmarkRow, BenchmarkUseCase};
 pub use optimize::{
-    OptimizationConfig, OptimizationOutput, OptimizeDistrictingUseCase, OptimizeError,
+    prepare_partition_and_reachability, OptimizationConfig, OptimizationOutput,
+    OptimizationProgress, OptimizeDistrictingUseCase, OptimizeError, PreparedPartition,
 };
 pub use paper_grid::{
     PaperGridCellRule, PaperGridConfig, PaperGridEnvironmentPort, PaperGridError,

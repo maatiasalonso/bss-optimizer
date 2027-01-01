@@ -411,6 +411,10 @@ impl<'a> PaperGridUseCase<'a> {
                 row.status = PaperGridStatus::NoFeasibleStart;
                 row.no_solution_within_cap = true;
             }
+            Err(OptimizeError::Cancelled) => {
+                row.status = PaperGridStatus::NotRunWallClockCap;
+                row.no_solution_within_cap = true;
+            }
         }
         row
     }

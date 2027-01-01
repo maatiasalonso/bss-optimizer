@@ -1,13 +1,17 @@
-use crate::application::ports::{AssignmentSolverPort, IterationLog};
+use crate::application::ports::{
+    AssignmentSolverPort, CellLayoutPort, IterationLog, SpatialClustererPort,
+};
 use bss_domain::{
-    find_constraint_violations, CellNeighborhood, ConstraintCheckInput, ConstraintViolation,
-    DistanceMatrix, DistrictingSolution, Meters, ReachabilityMap, Station, StationIndex,
+    find_constraint_violations, CellNeighborhood, CellNeighborhoodError, ConstraintCheckInput,
+    ConstraintViolation, DistanceMatrix, DistrictingSolution, Meters, ReachabilityMap, Station,
+    StationIndex,
 };
 use rand::prelude::*;
 use rand::rngs::StdRng;
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 /// Bound on random hub sets tried before giving up on an initial solution.
@@ -21,6 +25,7 @@ pub enum OptimizeError {
         num_clusters: usize,
         attempts: usize,
     },
+    Cancelled,
 }
 
 impl std::fmt::Display for OptimizeError {
@@ -34,7 +39,9 @@ impl std::fmt::Display for OptimizeError {
             } => write!(
                 f,
                 "no feasible initial solution for alpha (balance) = {balance}, beta (priority) = {priority}, K = {num_clusters} after {attempts} hub sets; relax alpha or beta, or change K"
-            ),        }
+            ),
+            Self::Cancelled => write!(f, "optimization cancelled"),
+        }
     }
 }
 
@@ -63,6 +70,66 @@ pub struct OptimizationOutput {
     pub constraint_violations: Vec<ConstraintViolation>,
     /// Assignment models that stopped at the solver time limit during this run.
     pub time_limited_solves: usize,
+}
+
+#[derive(Debug)]
+pub struct OptimizationProgress<'a> {
+    pub iteration: usize,
+    pub max_iterations: usize,
+    pub initial_objective: Meters,
+    pub best_objective: Meters,
+    pub improved: bool,
+    pub num_improvements: usize,
+    pub elapsed_ms: u64,
+    pub best_solution: &'a DistrictingSolution,
+    pub latest_iteration: Option<&'a IterationLog>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreparedPartition {
+    pub partition_name: &'static str,
+    pub partitions: Vec<Vec<StationIndex>>,
+    pub cell_neighborhood: Option<CellNeighborhood>,
+    pub restricted_reachability: Option<ReachabilityMap>,
+}
+
+impl PreparedPartition {
+    #[must_use]
+    pub fn effective_reachability<'a>(&'a self, base: &'a ReachabilityMap) -> &'a ReachabilityMap {
+        self.restricted_reachability.as_ref().unwrap_or(base)
+    }
+}
+
+pub fn prepare_partition_and_reachability(
+    stations: &[Station],
+    reachability: &ReachabilityMap,
+    num_clusters: usize,
+    seed: u64,
+    clusterer: &dyn SpatialClustererPort,
+    cell_layout: Option<&dyn CellLayoutPort>,
+) -> Result<PreparedPartition, CellNeighborhoodError> {
+    if let Some(layout) = cell_layout {
+        let cells = layout.cell_neighborhood(stations, num_clusters)?;
+        let partitions = cells.cells().to_vec();
+        let restricted_reachability = reachability.restricted_to_neighbor_cells(&cells);
+        return Ok(PreparedPartition {
+            partition_name: layout.layout_name(),
+            partitions,
+            cell_neighborhood: Some(cells),
+            restricted_reachability: Some(restricted_reachability),
+        });
+    }
+
+    Ok(PreparedPartition {
+        partition_name: clusterer.algorithm_name(),
+        partitions: clusterer.partition(stations, num_clusters, seed),
+        cell_neighborhood: None,
+        restricted_reachability: None,
+    })
+}
+
+fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
 }
 
 pub struct OptimizeDistrictingUseCase<'a> {
@@ -137,12 +204,16 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
     fn find_initial_solution(
         &self,
         rng: &mut StdRng,
+        cancel: Option<&AtomicBool>,
     ) -> Result<(Vec<StationIndex>, DistrictingSolution), OptimizeError> {
         let k = self.cluster_partitions.len();
         let num_stations = self.stations.len();
         let mut attempts = 0;
 
         loop {
+            if is_cancelled(cancel) {
+                return Err(OptimizeError::Cancelled);
+            }
             attempts += 1;
             let mut hubs = Vec::with_capacity(k);
             for members in self.cluster_partitions {
@@ -246,11 +317,15 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
     fn evaluate_candidates(
         &self,
         candidates: Vec<Vec<StationIndex>>,
+        cancel: Option<&AtomicBool>,
     ) -> Vec<(Vec<StationIndex>, DistrictingSolution)> {
         // Rayon parallel evaluation across cores
         let mut results: Vec<(Vec<StationIndex>, DistrictingSolution)> = candidates
             .into_par_iter()
             .filter_map(|candidate| {
+                if is_cancelled(cancel) {
+                    return None;
+                }
                 self.solver
                     .solve(
                         &candidate,
@@ -278,82 +353,151 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
 
     // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
     #[allow(clippy::cast_possible_truncation)]
+    fn run_vns_iteration(
+        &self,
+        iteration: usize,
+        state: &mut VnsSearchState,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<(usize, bool)> {
+        let mut iter_improved = false;
+        let mut best_k = self.config.neighborhood_structure[0];
+
+        for &k in &self.config.neighborhood_structure {
+            if is_cancelled(cancel) {
+                return None;
+            }
+            let neighbor_seed = self
+                .config
+                .seed
+                .wrapping_add(iteration as u64 * 1000)
+                .wrapping_add(k as u64);
+            let neighbors = self.generate_neighbors(
+                &state.current_hubs,
+                k,
+                self.config.neighborhood_size,
+                &state.visited,
+                neighbor_seed,
+            );
+
+            for cand in &neighbors {
+                let mut canonical = cand.clone();
+                canonical.sort_unstable();
+                state.visited.insert(canonical);
+            }
+
+            let results = self.evaluate_candidates(neighbors, cancel);
+
+            for (cand_hubs, sol) in results {
+                if sol.total_distance < state.best_objective {
+                    state.best_objective = sol.total_distance;
+                    state.best_solution = sol;
+                    state.current_hubs = cand_hubs;
+                    iter_improved = true;
+                    best_k = k;
+                    state.num_improvements += 1;
+                }
+            }
+
+            if is_cancelled(cancel) {
+                return None;
+            }
+            if iter_improved {
+                break;
+            }
+        }
+
+        Some((best_k, iter_improved))
+    }
+
     pub fn execute<F>(&self, mut on_progress: F) -> Result<OptimizationOutput, OptimizeError>
     where
         F: FnMut(usize, usize, Meters, bool),
+    {
+        self.execute_observable(None, |progress| {
+            if progress.iteration > 0 {
+                on_progress(
+                    progress.iteration,
+                    progress.max_iterations,
+                    progress.best_objective,
+                    progress.improved,
+                );
+            }
+        })
+    }
+
+    // Reason: numeric conversion at a bounded boundary (station counts, distances, SQLite integers) stays far below the lossy range.
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn execute_observable<F>(
+        &self,
+        cancel: Option<&AtomicBool>,
+        mut on_event: F,
+    ) -> Result<OptimizationOutput, OptimizeError>
+    where
+        F: FnMut(&OptimizationProgress<'_>),
     {
         let start_time = Instant::now();
         let time_limited_solves_before = self.solver.time_limited_solve_count();
         let mut rng = StdRng::seed_from_u64(self.config.seed);
 
-        let (mut current_hubs, current_sol) = self.find_initial_solution(&mut rng)?;
+        let (current_hubs, current_sol) = self.find_initial_solution(&mut rng, cancel)?;
         let initial_objective = current_sol.total_distance;
-        let mut best_solution = current_sol;
-        let mut best_objective = initial_objective;
-
         let mut visited = HashSet::new();
         let mut canonical_init = current_hubs.clone();
         canonical_init.sort_unstable();
         visited.insert(canonical_init);
 
+        let mut state = VnsSearchState {
+            current_hubs,
+            best_solution: current_sol,
+            best_objective: initial_objective,
+            num_improvements: 0,
+            visited,
+        };
         let mut iterations_log = Vec::new();
-        let mut num_improvements = 0;
         let mut stale_iterations: usize = 0;
 
+        on_event(&OptimizationProgress {
+            iteration: 0,
+            max_iterations: self.config.max_iterations,
+            initial_objective,
+            best_objective: state.best_objective,
+            improved: true,
+            num_improvements: 0,
+            elapsed_ms: start_time.elapsed().as_millis() as u64,
+            best_solution: &state.best_solution,
+            latest_iteration: None,
+        });
+
         for r in 1..=self.config.max_iterations {
-            let iter_start = Instant::now();
-            let mut iter_improved = false;
-            let mut best_k = self.config.neighborhood_structure[0];
-
-            for &k in &self.config.neighborhood_structure {
-                let neighbor_seed = self
-                    .config
-                    .seed
-                    .wrapping_add(r as u64 * 1000)
-                    .wrapping_add(k as u64);
-                let neighbors = self.generate_neighbors(
-                    &current_hubs,
-                    k,
-                    self.config.neighborhood_size,
-                    &visited,
-                    neighbor_seed,
-                );
-
-                for cand in &neighbors {
-                    let mut s = cand.clone();
-                    s.sort_unstable();
-                    visited.insert(s);
-                }
-
-                let results = self.evaluate_candidates(neighbors);
-
-                for (cand_hubs, sol) in results {
-                    if sol.total_distance < best_objective {
-                        best_objective = sol.total_distance;
-                        best_solution = sol;
-                        current_hubs = cand_hubs;
-                        iter_improved = true;
-                        best_k = k;
-                        num_improvements += 1;
-                    }
-                }
-
-                if iter_improved {
-                    break;
-                }
+            if is_cancelled(cancel) {
+                break;
             }
-
+            let iter_start = Instant::now();
+            let Some((best_k, iter_improved)) = self.run_vns_iteration(r, &mut state, cancel)
+            else {
+                break;
+            };
             let iter_duration = iter_start.elapsed().as_millis() as u64;
 
             iterations_log.push(IterationLog {
                 iteration: r,
                 neighborhood_k: best_k,
-                objective_value: best_objective.0,
+                objective_value: state.best_objective.0,
                 improved: iter_improved,
                 duration_ms: iter_duration,
             });
 
-            on_progress(r, self.config.max_iterations, best_objective, iter_improved);
+            on_event(&OptimizationProgress {
+                iteration: r,
+                max_iterations: self.config.max_iterations,
+                initial_objective,
+                best_objective: state.best_objective,
+                improved: iter_improved,
+                num_improvements: state.num_improvements,
+                elapsed_ms: start_time.elapsed().as_millis() as u64,
+                best_solution: &state.best_solution,
+                latest_iteration: iterations_log.last(),
+            });
 
             stale_iterations = if iter_improved {
                 0
@@ -368,7 +512,7 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
         let total_runtime_ms = start_time.elapsed().as_millis() as u64;
 
         let constraint_violations = find_constraint_violations(&ConstraintCheckInput {
-            solution: &best_solution,
+            solution: &state.best_solution,
             stations: self.stations,
             reachability: self.reachability,
             balance_ratio: self.config.balance,
@@ -379,9 +523,9 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
         });
 
         Ok(OptimizationOutput {
-            solution: best_solution,
+            solution: state.best_solution,
             initial_objective,
-            num_improvements,
+            num_improvements: state.num_improvements,
             runtime_ms: total_runtime_ms,
             iterations: iterations_log,
             constraint_violations,
@@ -391,4 +535,12 @@ impl<'a> OptimizeDistrictingUseCase<'a> {
                 .saturating_sub(time_limited_solves_before),
         })
     }
+}
+
+struct VnsSearchState {
+    current_hubs: Vec<StationIndex>,
+    best_solution: DistrictingSolution,
+    best_objective: Meters,
+    num_improvements: usize,
+    visited: HashSet<Vec<StationIndex>>,
 }

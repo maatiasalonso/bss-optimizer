@@ -43,6 +43,23 @@ pub struct OriginalBaseline {
     pub rows: Vec<OriginalBaselineRow>,
 }
 
+/// One matched setting row comparing the original 2020 baseline against the neighbour-cell and free grid runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BaselineComparisonRow {
+    pub instance_file: String,
+    pub stations: usize,
+    pub balance_alpha: f64,
+    pub priority_beta: i32,
+    pub original_best_m: Option<u32>,
+    pub original_runtime_s: Option<f64>,
+    pub neighbour_cells_best_m: Option<u32>,
+    pub neighbour_cells_runtime_ms: Option<u64>,
+    pub neighbour_cells_feasible: Option<bool>,
+    pub free_best_m: Option<u32>,
+    pub free_runtime_ms: Option<u64>,
+    pub free_feasible: Option<bool>,
+}
+
 /// # Errors
 /// When the file cannot be read, is not JSON of this shape or carries another schema.
 pub fn read_original_baseline(path: &Path) -> Result<OriginalBaseline, BenchmarkReportError> {
@@ -102,6 +119,39 @@ fn describe_steps() -> String {
         .join(", ")
 }
 
+/// Pairs each free grid setting with its neighbour-cell counterpart and matching 8-thread original run.
+#[must_use]
+pub fn match_baseline_settings(
+    report: &PaperGridReport,
+    baseline: &OriginalBaseline,
+) -> Vec<BaselineComparisonRow> {
+    report
+        .rows
+        .iter()
+        .filter(|row| row.cell_rule == PaperGridCellRule::Free)
+        .map(|free_row| {
+            let cell_row = report.rows.iter().find(|row| {
+                row.cell_rule == PaperGridCellRule::NeighbourCells && is_same_setting(row, free_row)
+            });
+            let original_run = find_matching_run(baseline, free_row);
+            BaselineComparisonRow {
+                instance_file: free_row.instance_file.clone(),
+                stations: free_row.stations,
+                balance_alpha: free_row.balance_alpha,
+                priority_beta: free_row.priority_beta,
+                original_best_m: original_run.and_then(|run| run.best_objective_m),
+                original_runtime_s: original_run.map(|run| run.runtime_seconds),
+                neighbour_cells_best_m: cell_row.and_then(|row| row.best_objective_m),
+                neighbour_cells_runtime_ms: cell_row.and_then(|row| row.runtime_ms),
+                neighbour_cells_feasible: cell_row.and_then(|row| row.is_feasible),
+                free_best_m: free_row.best_objective_m,
+                free_runtime_ms: free_row.runtime_ms,
+                free_feasible: free_row.is_feasible,
+            }
+        })
+        .collect()
+}
+
 /// One line per setting of the grid: the matching run of the original beside the neighbour-cell row and the free row.
 #[must_use]
 pub fn render_baseline_comparison(report: &PaperGridReport, baseline: &OriginalBaseline) -> String {
@@ -118,28 +168,23 @@ pub fn render_baseline_comparison(report: &PaperGridReport, baseline: &OriginalB
     text.push('\n');
     text.push_str("| Instance | Stations | alpha | beta | Original best (m) | Original runtime (s) | Neighbour cells best (m) | Neighbour cells runtime (s) | Free best (m) | Free runtime (s) |\n");
     text.push_str("|---|---|---|---|---|---|---|---|---|---|\n");
-    for free_row in report
-        .rows
-        .iter()
-        .filter(|row| row.cell_rule == PaperGridCellRule::Free)
-    {
-        let cell_row = report.rows.iter().find(|row| {
-            row.cell_rule == PaperGridCellRule::NeighbourCells && is_same_setting(row, free_row)
-        });
-        let original_run = find_matching_run(baseline, free_row);
+    for row in match_baseline_settings(report, baseline) {
         let _ = writeln!(
             text,
             "| {} | {} | {:.1} | {} | {} | {} | {} | {} | {} | {} |",
-            free_row.instance_file,
-            free_row.stations,
-            free_row.balance_alpha,
-            free_row.priority_beta,
-            format_cell(original_run.and_then(|run| run.best_objective_m)),
-            format_cell(original_run.map(|run| format!("{:.0}", run.runtime_seconds))),
-            format_cell(cell_row.and_then(|row| row.best_objective_m)),
-            format_cell(cell_row.and_then(|row| whole_seconds_of(row.runtime_ms))),
-            format_cell(free_row.best_objective_m),
-            format_cell(whole_seconds_of(free_row.runtime_ms)),
+            row.instance_file,
+            row.stations,
+            row.balance_alpha,
+            row.priority_beta,
+            format_cell(row.original_best_m),
+            format_cell(
+                row.original_runtime_s
+                    .map(|seconds| format!("{seconds:.0}"))
+            ),
+            format_cell(row.neighbour_cells_best_m),
+            format_cell(whole_seconds_of(row.neighbour_cells_runtime_ms)),
+            format_cell(row.free_best_m),
+            format_cell(whole_seconds_of(row.free_runtime_ms)),
         );
     }
     text.truncate(text.trim_end().len());
