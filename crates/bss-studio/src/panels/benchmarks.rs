@@ -1,26 +1,31 @@
+use std::sync::{Arc, OnceLock};
+
 use bss_engine::infrastructure::export::original_baseline::BaselineComparisonRow;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _};
 use gpui_kit::{
-    canvas, div, hsla, point, px, quad, App, BorderStyle, Bounds, Context, Font, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels, SharedString,
-    Styled as _, TextAlign, TextRun, Window,
+    canvas, div, point, px, quad, App, BorderStyle, Bounds, Context, Corners, Font, FontFeatures,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder,
+    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, TextAlign, TextRun, Window,
 };
 
 use crate::app::{BenchmarkInstanceFilter, BenchmarkMetric, StudioApp};
 use crate::panels::metrics::format_thousands;
 use crate::state::{BenchmarkExplorerData, METHODOLOGY_NOTE};
-
-const COLOR_ORIGINAL_2020: Hsla = hsla(0.11, 0.85, 0.54, 1.0); // Warm Amber
-const COLOR_NEIGHBOUR_CELLS: Hsla = hsla(0.54, 0.84, 0.54, 1.0); // Cyan
-const COLOR_FREE_GRID: Hsla = hsla(0.39, 0.72, 0.48, 1.0); // Emerald
+use crate::theme::StudioSurface;
 
 const SERIES_LABEL_ORIGINAL: &str = "Original 2020 (Julia / Gurobi, 8 threads)";
 const SERIES_LABEL_NEIGHBOUR: &str = "Neighbour Cells (Rust / HiGHS)";
 const SERIES_LABEL_FREE: &str = "Free (Rust / HiGHS)";
 const TAB_TITLE: &str = "Benchmark Explorer";
 const DISCLAIMER_TITLE: &str = "Comparison Methodology";
+
+fn tabular_font_features() -> FontFeatures {
+    static TABULAR: OnceLock<FontFeatures> = OnceLock::new();
+    TABULAR
+        .get_or_init(|| FontFeatures(Arc::new(vec![("tnum".to_string(), 1)])))
+        .clone()
+}
 
 /// Renders Tab 2: Benchmark Explorer comparing `paper-grid.json` against
 /// `original-2020-baseline.json` side by side without derived ratios.
@@ -29,36 +34,40 @@ pub fn render_benchmark_explorer(
     _window: &mut Window,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
-    let theme = cx.theme();
+    let surface = StudioSurface::for_dark(cx.theme().is_dark());
 
     let data = match app.benchmark_data() {
         Ok(data) => data,
         Err(err) => {
             return v_flex()
                 .size_full()
-                .p_6()
+                .bg(surface.canvas_bg)
+                .pt(px(72.0))
+                .px_8()
+                .pb_8()
                 .items_center()
                 .justify_center()
                 .child(
                     v_flex()
                         .max_w(px(560.0))
                         .p_5()
-                        .rounded_lg()
-                        .bg(theme.danger.alpha(0.12))
+                        .rounded_xl()
+                        .bg(surface.panel_bg)
                         .border_1()
-                        .border_color(theme.danger.alpha(0.5))
+                        .border_color(surface.danger.alpha(0.45))
+                        .shadow_md()
                         .gap_2()
                         .child(
                             div()
                                 .text_sm()
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(theme.danger)
+                                .text_color(surface.danger)
                                 .child("Benchmark Artifacts Unavailable"),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(theme.foreground)
+                                .text_color(surface.text_secondary)
                                 .child(err.clone()),
                         ),
                 )
@@ -74,14 +83,32 @@ pub fn render_benchmark_explorer(
         .id("benchmark-explorer-scroll")
         .size_full()
         .overflow_y_scrollbar()
-        .p_4()
-        .gap_3()
-        .bg(theme.background)
-        .child(render_metadata_header(data, cx))
-        .child(render_methodology_disclaimer(cx))
-        .child(render_filter_bar(filter, metric, filtered_rows.len(), cx))
-        .child(render_grouped_bar_chart_card(&filtered_rows, metric, cx))
-        .child(render_comparison_table(&filtered_rows, cx))
+        .bg(surface.canvas_bg)
+        .pt(px(72.0))
+        .px_8()
+        .pb_8()
+        .child(
+            v_flex()
+                .max_w(px(1240.0))
+                .w_full()
+                .mx_auto()
+                .gap_5()
+                .child(render_metadata_header(data, &surface))
+                .child(render_methodology_disclaimer(&surface))
+                .child(render_filter_bar(
+                    filter,
+                    metric,
+                    filtered_rows.len(),
+                    &surface,
+                    cx,
+                ))
+                .child(render_grouped_bar_chart_card(
+                    &filtered_rows,
+                    metric,
+                    &surface,
+                ))
+                .child(render_comparison_table(&filtered_rows, &surface)),
+        )
         .into_any_element()
 }
 
@@ -110,9 +137,8 @@ fn short_instance_name(instance_file: &str) -> &str {
 
 fn render_metadata_header(
     data: &BenchmarkExplorerData,
-    cx: &Context<StudioApp>,
+    surface: &StudioSurface,
 ) -> impl IntoElement {
-    let theme = cx.theme();
     let cpu_label = data
         .report
         .machine
@@ -123,23 +149,23 @@ fn render_metadata_header(
     h_flex()
         .w_full()
         .justify_between()
-        .items_center()
+        .items_end()
         .flex_wrap()
-        .gap_3()
+        .gap_4()
         .child(
             v_flex()
-                .gap_0p5()
+                .gap_1()
                 .child(
                     div()
-                        .text_base()
+                        .text_xl()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(theme.foreground)
+                        .text_color(surface.text_primary)
                         .child(TAB_TITLE),
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
+                        .text_sm()
+                        .text_color(surface.text_secondary)
                         .child(format!(
                             "Paper Grid ({} cells) vs Original 2020 Baseline ({} matched settings)",
                             data.report.rows.len(),
@@ -151,62 +177,62 @@ fn render_metadata_header(
             h_flex()
                 .gap_2()
                 .flex_wrap()
-                .child(meta_pill("Solver", &data.report.solver, cx))
-                .child(meta_pill("Recorded", &data.report.recorded_on, cx))
+                .child(meta_pill("Solver", &data.report.solver, surface))
+                .child(meta_pill("Recorded", &data.report.recorded_on, surface))
                 .child(meta_pill(
                     "Machine",
                     &format!("{cpu_label} ({} cores)", data.report.machine.core_count),
-                    cx,
+                    surface,
                 )),
         )
 }
 
-fn meta_pill(label: &str, value: &str, cx: &Context<StudioApp>) -> impl IntoElement {
-    let theme = cx.theme();
+fn meta_pill(label: &str, value: &str, surface: &StudioSurface) -> impl IntoElement {
     h_flex()
-        .px_2p5()
-        .py_1()
-        .rounded_md()
-        .bg(theme.secondary.alpha(0.45))
+        .px_3()
+        .py_1p5()
+        .rounded_lg()
+        .bg(surface.panel_bg)
         .border_1()
-        .border_color(theme.border)
+        .border_color(surface.panel_border)
+        .shadow_sm()
         .gap_1p5()
         .child(
             div()
                 .text_xs()
-                .text_color(theme.muted_foreground)
+                .text_color(surface.text_muted)
                 .child(format!("{label}:")),
         )
         .child(
             div()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.foreground)
+                .text_color(surface.text_primary)
                 .child(value.to_string()),
         )
 }
 
-fn render_methodology_disclaimer(cx: &Context<StudioApp>) -> impl IntoElement {
-    let theme = cx.theme();
+fn render_methodology_disclaimer(surface: &StudioSurface) -> impl IntoElement {
     v_flex()
         .w_full()
-        .p_3()
-        .rounded_md()
-        .bg(theme.secondary.alpha(0.32))
-        .border_1()
-        .border_color(theme.border)
+        .px_4()
+        .py_3()
+        .rounded_lg()
+        .bg(surface.panel_subtle)
+        .border_l_2()
+        .border_color(surface.accent_border)
         .gap_1()
         .child(
             div()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.foreground)
+                .text_color(surface.text_primary)
                 .child(DISCLAIMER_TITLE),
         )
         .child(
             div()
                 .text_xs()
-                .text_color(theme.muted_foreground)
+                .text_color(surface.text_secondary)
                 .child(METHODOLOGY_NOTE),
         )
 }
@@ -215,6 +241,7 @@ fn render_filter_bar(
     filter: BenchmarkInstanceFilter,
     metric: BenchmarkMetric,
     row_count: usize,
+    surface: &StudioSurface,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     let filters = [
@@ -224,20 +251,16 @@ fn render_filter_bar(
         (BenchmarkInstanceFilter::PtV2, "PT_V2"),
     ];
 
-    let mut filter_group = h_flex().gap_1p5().items_center();
+    let mut filter_group = h_flex().gap_2().items_center().flex_wrap();
     for (idx, (item, label)) in filters.into_iter().enumerate() {
-        let btn = Button::new(("bench-filter", idx))
-            .xsmall()
-            .label(label)
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                this.set_benchmark_instance_filter(item, cx);
-            }));
-        let btn = if filter == item {
-            btn.primary()
-        } else {
-            btn.outline()
-        };
-        filter_group = filter_group.child(btn);
+        let is_active = filter == item;
+        filter_group = filter_group.child(
+            glass_pill(("bench-filter", idx), label, is_active, surface).on_click(cx.listener(
+                move |this, _event, _window, cx| {
+                    this.set_benchmark_instance_filter(item, cx);
+                },
+            )),
+        );
     }
 
     let metrics = [
@@ -245,20 +268,16 @@ fn render_filter_bar(
         (BenchmarkMetric::RuntimeSeconds, "Runtime (s)"),
     ];
 
-    let mut metric_group = h_flex().gap_1p5().items_center();
+    let mut metric_group = h_flex().gap_2().items_center().flex_wrap();
     for (idx, (item, label)) in metrics.into_iter().enumerate() {
-        let btn = Button::new(("bench-metric", idx))
-            .xsmall()
-            .label(label)
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                this.set_benchmark_metric(item, cx);
-            }));
-        let btn = if metric == item {
-            btn.primary()
-        } else {
-            btn.outline()
-        };
-        metric_group = metric_group.child(btn);
+        let is_active = metric == item;
+        metric_group = metric_group.child(
+            glass_pill(("bench-metric", idx), label, is_active, surface).on_click(cx.listener(
+                move |this, _event, _window, cx| {
+                    this.set_benchmark_metric(item, cx);
+                },
+            )),
+        );
     }
 
     h_flex()
@@ -266,33 +285,62 @@ fn render_filter_bar(
         .justify_between()
         .items_center()
         .flex_wrap()
-        .gap_2()
+        .gap_3()
         .child(
-            h_flex().gap_2().items_center().child(filter_group).child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("{row_count} settings")),
-            ),
+            h_flex()
+                .gap_3()
+                .items_center()
+                .flex_wrap()
+                .child(filter_group)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(surface.text_muted)
+                        .child(format!("{row_count} settings")),
+                ),
         )
         .child(metric_group)
+}
+
+fn glass_pill(
+    id: (&'static str, usize),
+    label: &'static str,
+    is_active: bool,
+    surface: &StudioSurface,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let pill = div()
+        .id(id)
+        .px_3()
+        .py_1p5()
+        .rounded_full()
+        .border_1()
+        .text_xs()
+        .cursor_pointer()
+        .child(label);
+
+    if is_active {
+        pill.bg(surface.accent_soft)
+            .border_color(surface.accent_border)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(surface.accent)
+    } else {
+        let hover_background = surface.panel_hover;
+        let hover_text = surface.text_primary;
+        pill.bg(surface.panel_subtle)
+            .border_color(surface.panel_border)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(surface.text_secondary)
+            .hover(move |style| style.bg(hover_background).text_color(hover_text))
+    }
 }
 
 fn render_grouped_bar_chart_card(
     rows: &[BaselineComparisonRow],
     metric: BenchmarkMetric,
-    cx: &Context<StudioApp>,
+    surface: &StudioSurface,
 ) -> impl IntoElement {
-    let theme = cx.theme();
     let chart_rows = rows.to_vec();
-    let fg = theme.foreground;
-    let muted_fg = theme.muted_foreground;
-    let grid_color = theme.border.alpha(0.6);
-    let chart_bg = if theme.is_dark() {
-        theme.secondary.alpha(0.22)
-    } else {
-        theme.secondary.alpha(0.35)
-    };
+    let chart_surface = *surface;
 
     let metric_title = match metric {
         BenchmarkMetric::ObjectiveDistance => "Best Objective Distance (meters, lower is shorter)",
@@ -301,44 +349,51 @@ fn render_grouped_bar_chart_card(
 
     v_flex()
         .w_full()
-        .p_3()
-        .rounded_md()
-        .bg(chart_bg)
+        .p_5()
+        .rounded_xl()
+        .bg(surface.panel_bg)
         .border_1()
-        .border_color(theme.border)
-        .gap_2p5()
+        .border_color(surface.panel_border)
+        .shadow_md()
+        .gap_4()
         .child(
             h_flex()
                 .justify_between()
                 .items_center()
                 .flex_wrap()
-                .gap_2()
+                .gap_3()
                 .child(
                     div()
-                        .text_xs()
+                        .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(fg)
+                        .text_color(surface.text_primary)
                         .child(metric_title),
                 )
                 .child(
                     h_flex()
-                        .gap_3()
+                        .gap_4()
                         .flex_wrap()
-                        .child(legend_item(COLOR_ORIGINAL_2020, SERIES_LABEL_ORIGINAL, cx))
                         .child(legend_item(
-                            COLOR_NEIGHBOUR_CELLS,
-                            SERIES_LABEL_NEIGHBOUR,
-                            cx,
+                            surface.chart_original,
+                            SERIES_LABEL_ORIGINAL,
+                            surface,
                         ))
-                        .child(legend_item(COLOR_FREE_GRID, SERIES_LABEL_FREE, cx)),
+                        .child(legend_item(
+                            surface.chart_cells,
+                            SERIES_LABEL_NEIGHBOUR,
+                            surface,
+                        ))
+                        .child(legend_item(surface.chart_free, SERIES_LABEL_FREE, surface)),
                 ),
         )
         .child(
             div()
-                .h(px(236.0))
+                .h(px(252.0))
                 .w_full()
-                .rounded_sm()
-                .bg(theme.background.alpha(0.7))
+                .rounded_lg()
+                .bg(surface.canvas_bg.alpha(0.55))
+                .border_1()
+                .border_color(surface.divider)
                 .child(
                     canvas(
                         move |_bounds, _window, _cx| (),
@@ -347,9 +402,7 @@ fn render_grouped_bar_chart_card(
                                 bounds,
                                 &chart_rows,
                                 metric,
-                                fg,
-                                muted_fg,
-                                grid_color,
+                                &chart_surface,
                                 window,
                                 cx,
                             );
@@ -360,7 +413,7 @@ fn render_grouped_bar_chart_card(
         )
 }
 
-fn legend_item(color: Hsla, label: &str, cx: &Context<StudioApp>) -> impl IntoElement {
+fn legend_item(color: Hsla, label: &str, surface: &StudioSurface) -> impl IntoElement {
     h_flex()
         .gap_1p5()
         .items_center()
@@ -368,23 +421,17 @@ fn legend_item(color: Hsla, label: &str, cx: &Context<StudioApp>) -> impl IntoEl
         .child(
             div()
                 .text_xs()
-                .text_color(cx.theme().muted_foreground)
+                .text_color(surface.text_secondary)
                 .child(label.to_string()),
         )
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation
-)]
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 fn paint_grouped_bars(
     bounds: Bounds<Pixels>,
     rows: &[BaselineComparisonRow],
     metric: BenchmarkMetric,
-    fg: Hsla,
-    muted_fg: Hsla,
-    grid_color: Hsla,
+    surface: &StudioSurface,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -396,10 +443,10 @@ fn paint_grouped_bars(
         return;
     }
 
-    let pad_l = 64.0;
-    let pad_r = 16.0;
-    let pad_t = 18.0;
-    let pad_b = 42.0;
+    let pad_l = 68.0;
+    let pad_r = 20.0;
+    let pad_t = 20.0;
+    let pad_b = 44.0;
     let plot_w = (width - pad_l - pad_r).max(1.0);
     let plot_h = (height - pad_t - pad_b).max(1.0);
 
@@ -410,14 +457,25 @@ fn paint_grouped_bars(
         .fold(1.0_f64, f64::max);
 
     paint_bar_chart_grid(
-        origin_x, origin_y, width, pad_l, pad_r, pad_t, plot_h, max_val, metric, muted_fg,
-        grid_color, window, cx,
+        origin_x,
+        origin_y,
+        width,
+        pad_l,
+        pad_r,
+        pad_t,
+        plot_h,
+        max_val,
+        metric,
+        surface.text_muted,
+        surface.divider,
+        window,
+        cx,
     );
 
     let group_w = plot_w / rows.len() as f32;
-    let inner_w = (group_w * 0.76).max(9.0);
-    let bar_gap = 2.0;
-    let bar_w = ((inner_w - bar_gap * 2.0) / 3.0).clamp(3.0, 26.0);
+    let inner_w = (group_w * 0.72).max(9.0);
+    let bar_gap = 3.0;
+    let bar_w = ((inner_w - bar_gap * 2.0) / 3.0).clamp(4.0, 26.0);
 
     for (idx, row) in rows.iter().enumerate() {
         let group_center = origin_x + pad_l + group_w * (idx as f32 + 0.5);
@@ -431,8 +489,7 @@ fn paint_grouped_bars(
             bar_gap,
             origin_y + pad_t,
             plot_h,
-            fg,
-            muted_fg,
+            surface,
             window,
             cx,
         );
@@ -495,7 +552,7 @@ fn paint_bar_chart_grid(
             &tick_text,
             origin_x + 4.0,
             y - 6.0,
-            pad_l - 10.0,
+            pad_l - 12.0,
             TextAlign::Right,
             muted_fg,
             window,
@@ -519,14 +576,17 @@ fn paint_bar_group(
     bar_gap: f32,
     plot_top: f32,
     plot_h: f32,
-    fg: Hsla,
-    muted_fg: Hsla,
+    surface: &StudioSurface,
     window: &mut Window,
     cx: &mut App,
 ) {
     let used_group_w = bar_w * 3.0 + bar_gap * 2.0;
     let group_left = group_center - used_group_w * 0.5;
-    let series_colors = [COLOR_ORIGINAL_2020, COLOR_NEIGHBOUR_CELLS, COLOR_FREE_GRID];
+    let series_colors = [
+        surface.chart_original,
+        surface.chart_cells,
+        surface.chart_free,
+    ];
 
     for (s_idx, maybe_val) in extract_bar_values(row, metric).into_iter().enumerate() {
         let bx = group_left + s_idx as f32 * (bar_w + bar_gap);
@@ -538,9 +598,16 @@ fn paint_bar_group(
                 point(px(bx), px(top)),
                 point(px(bx + bar_w), px(plot_top + plot_h)),
             );
+            let cap_radius = px(3.0_f32.min(bh * 0.5).min(bar_w * 0.5));
+            let bar_corners = Corners {
+                top_left: cap_radius,
+                top_right: cap_radius,
+                bottom_right: px(0.0),
+                bottom_left: px(0.0),
+            };
             window.paint_quad(quad(
                 rect,
-                px(2.0),
+                bar_corners,
                 series_colors[s_idx],
                 px(0.0),
                 Hsla::transparent_black(),
@@ -553,7 +620,7 @@ fn paint_bar_group(
                 plot_top + plot_h - 12.0,
                 bar_w,
                 TextAlign::Center,
-                muted_fg,
+                surface.text_muted,
                 window,
                 cx,
             );
@@ -565,14 +632,14 @@ fn paint_bar_group(
         "Ins_PT_452_15" => "452",
         other => other,
     };
-    let label_top = plot_top + plot_h + 4.0;
+    let label_top = plot_top + plot_h + 6.0;
     paint_label(
         compact_inst,
         group_center - group_w * 0.5,
         label_top,
         group_w,
         TextAlign::Center,
-        fg,
+        surface.text_primary,
         window,
         cx,
     );
@@ -582,7 +649,7 @@ fn paint_bar_group(
         label_top + 13.0,
         group_w,
         TextAlign::Center,
-        muted_fg,
+        surface.text_muted,
         window,
         cx,
     );
@@ -626,65 +693,71 @@ fn paint_label(
 
 fn render_comparison_table(
     rows: &[BaselineComparisonRow],
-    cx: &Context<StudioApp>,
+    surface: &StudioSurface,
 ) -> impl IntoElement {
-    let theme = cx.theme();
     let mut table = v_flex()
         .w_full()
-        .rounded_md()
+        .rounded_xl()
+        .bg(surface.panel_bg)
         .border_1()
-        .border_color(theme.border)
+        .border_color(surface.panel_border)
+        .shadow_md()
         .overflow_hidden()
-        .child(render_table_header(cx));
+        .child(render_table_header(surface));
 
+    let total = rows.len();
     for (idx, row) in rows.iter().enumerate() {
-        let row_bg = if idx % 2 == 0 {
-            theme.background
-        } else {
-            theme.secondary.alpha(0.22)
-        };
-        table = table.child(render_table_row(row, row_bg, cx));
+        let is_last = idx + 1 == total;
+        table = table.child(render_table_row(row, idx, is_last, surface));
     }
 
     table
 }
 
-fn render_table_header(cx: &Context<StudioApp>) -> impl IntoElement {
-    let theme = cx.theme();
+fn render_table_header(surface: &StudioSurface) -> impl IntoElement {
     h_flex()
         .w_full()
-        .px_3()
-        .py_2()
-        .bg(theme.secondary.alpha(0.55))
+        .px_5()
+        .py_3()
+        .bg(surface.panel_subtle)
         .border_b_1()
-        .border_color(theme.border)
+        .border_color(surface.panel_border)
+        .items_center()
         .gap_2()
-        .child(table_head_cell("Instance", 120.0, false, cx))
-        .child(table_head_cell("N", 44.0, true, cx))
-        .child(table_head_cell("α", 42.0, true, cx))
-        .child(table_head_cell("β", 36.0, true, cx))
-        .child(table_head_cell("Orig Best (m)", 92.0, true, cx))
-        .child(table_head_cell("Orig Time", 72.0, true, cx))
-        .child(table_head_cell("Cells Best (m)", 96.0, true, cx))
-        .child(table_head_cell("Cells Time", 76.0, true, cx))
-        .child(table_head_cell("Cells Feas", 72.0, false, cx))
-        .child(table_head_cell("Free Best (m)", 96.0, true, cx))
-        .child(table_head_cell("Free Time", 72.0, true, cx))
-        .child(table_head_cell("Free Feas", 72.0, false, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(120.0))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(surface.text_muted)
+                .child("Instance"),
+        )
+        .child(table_head_cell("N", 46.0, true, surface))
+        .child(table_head_cell("α", 44.0, true, surface))
+        .child(table_head_cell("β", 38.0, true, surface))
+        .child(table_head_cell("Orig Best (m)", 96.0, true, surface))
+        .child(table_head_cell("Orig Time", 76.0, true, surface))
+        .child(table_head_cell("Cells Best (m)", 100.0, true, surface))
+        .child(table_head_cell("Cells Time", 78.0, true, surface))
+        .child(table_head_cell("Cells Feas", 80.0, false, surface))
+        .child(table_head_cell("Free Best (m)", 100.0, true, surface))
+        .child(table_head_cell("Free Time", 76.0, true, surface))
+        .child(table_head_cell("Free Feas", 80.0, false, surface))
 }
 
 fn table_head_cell(
     label: &str,
     width: f32,
     align_right: bool,
-    cx: &Context<StudioApp>,
+    surface: &StudioSurface,
 ) -> impl IntoElement {
     let mut cell = div()
         .w(px(width))
         .flex_shrink_0()
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().muted_foreground);
+        .text_color(surface.text_muted);
     if align_right {
         cell = cell.text_right();
     }
@@ -694,10 +767,10 @@ fn table_head_cell(
 #[allow(clippy::cast_precision_loss)]
 fn render_table_row(
     row: &BaselineComparisonRow,
-    bg: Hsla,
-    cx: &Context<StudioApp>,
+    row_idx: usize,
+    is_last: bool,
+    surface: &StudioSurface,
 ) -> impl IntoElement {
-    let theme = cx.theme();
     let orig_best = row
         .original_best_m
         .map_or_else(|| "-".to_string(), format_thousands);
@@ -719,62 +792,81 @@ fn render_table_row(
         |ms| format!("{:.0}s", ms as f64 / 1000.0),
     );
 
-    h_flex()
+    let mut row_el = h_flex()
         .w_full()
-        .px_3()
-        .py_1p5()
-        .bg(bg)
-        .border_b_1()
-        .border_color(theme.border.alpha(0.5))
+        .px_5()
+        .py_2p5()
         .items_center()
         .gap_2()
-        .child(table_val_cell(
-            short_instance_name(&row.instance_file),
-            120.0,
-            false,
-            theme.foreground,
-        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(120.0))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(surface.text_primary)
+                .child(short_instance_name(&row.instance_file).to_string()),
+        )
         .child(table_val_cell(
             &format!("{}", row.stations),
-            44.0,
+            46.0,
             true,
-            theme.muted_foreground,
+            surface.text_secondary,
         ))
         .child(table_val_cell(
             &format!("{:.1}", row.balance_alpha),
-            42.0,
+            44.0,
             true,
-            theme.muted_foreground,
+            surface.text_secondary,
         ))
         .child(table_val_cell(
             &format!("{}", row.priority_beta),
-            36.0,
+            38.0,
             true,
-            theme.muted_foreground,
+            surface.text_secondary,
         ))
-        .child(table_val_cell(&orig_best, 92.0, true, theme.foreground))
+        .child(table_val_cell(&orig_best, 96.0, true, surface.text_primary))
         .child(table_val_cell(
             &orig_time,
-            72.0,
-            true,
-            theme.muted_foreground,
-        ))
-        .child(table_val_cell(&cell_best, 96.0, true, theme.foreground))
-        .child(table_val_cell(
-            &cell_time,
             76.0,
             true,
-            theme.muted_foreground,
+            surface.text_secondary,
         ))
-        .child(feasibility_pill(row.neighbour_cells_feasible, cx))
-        .child(table_val_cell(&free_best, 96.0, true, theme.foreground))
+        .child(table_val_cell(
+            &cell_best,
+            100.0,
+            true,
+            surface.text_primary,
+        ))
+        .child(table_val_cell(
+            &cell_time,
+            78.0,
+            true,
+            surface.text_secondary,
+        ))
+        .child(feasibility_pill(row.neighbour_cells_feasible, surface))
+        .child(table_val_cell(
+            &free_best,
+            100.0,
+            true,
+            surface.text_primary,
+        ))
         .child(table_val_cell(
             &free_time,
-            72.0,
+            76.0,
             true,
-            theme.muted_foreground,
+            surface.text_secondary,
         ))
-        .child(feasibility_pill(row.free_feasible, cx))
+        .child(feasibility_pill(row.free_feasible, surface));
+
+    if row_idx % 2 == 1 {
+        row_el = row_el.bg(surface.panel_subtle.alpha(0.28));
+    }
+    if !is_last {
+        row_el = row_el.border_b_1().border_color(surface.divider);
+    }
+
+    row_el
 }
 
 fn table_val_cell(text: &str, width: f32, align_right: bool, color: Hsla) -> impl IntoElement {
@@ -784,28 +876,44 @@ fn table_val_cell(text: &str, width: f32, align_right: bool, color: Hsla) -> imp
         .text_xs()
         .text_color(color);
     if align_right {
-        cell = cell.text_right();
+        cell = cell.text_right().font_features(tabular_font_features());
     }
     cell.child(text.to_string())
 }
 
-fn feasibility_pill(feasible: Option<bool>, cx: &Context<StudioApp>) -> impl IntoElement {
-    let theme = cx.theme();
-    let (label, color) = match feasible {
-        Some(true) => ("Feasible", theme.success),
-        Some(false) => ("Violated", theme.danger),
-        None => ("No Sol", theme.muted_foreground),
+fn feasibility_pill(feasible: Option<bool>, surface: &StudioSurface) -> impl IntoElement {
+    let (label, bg, fg, border) = match feasible {
+        Some(true) => (
+            "Feasible",
+            surface.accent_soft,
+            surface.accent,
+            surface.accent_border,
+        ),
+        Some(false) => (
+            "Violated",
+            surface.danger_soft,
+            surface.danger,
+            surface.danger.alpha(0.35),
+        ),
+        None => (
+            "No Sol",
+            surface.panel_subtle,
+            surface.text_muted,
+            surface.divider,
+        ),
     };
 
-    div().w(px(72.0)).flex_shrink_0().child(
+    h_flex().w(px(80.0)).flex_shrink_0().child(
         div()
-            .px_1p5()
+            .px_2()
             .py_0p5()
-            .rounded_sm()
-            .bg(color.alpha(0.15))
+            .rounded_full()
+            .bg(bg)
+            .border_1()
+            .border_color(border)
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(color)
+            .text_color(fg)
             .child(label),
     )
 }
