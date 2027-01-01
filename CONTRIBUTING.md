@@ -11,14 +11,14 @@ Whether you are fixing a bug, adding a heuristic, improving spatial clustering, 
 All contributions must respect these engineering standards:
 
 1. **Clean / Hexagonal Architecture**:
-   - Keep business logic in `domain/` completely isolated from external dependencies.
-   - Use `application/ports/` to decouple use cases from specific algorithms, solvers, and databases.
-   - New solvers or clusterers must be implemented as infrastructure adapters.
+   - Keep business logic in `crates/bss-domain/` isolated from solver, database, CLI, and GUI dependencies (only `serde` is allowed).
+   - Use `crates/bss-engine/src/application/ports/` to decouple use cases from specific algorithms, solvers, and databases.
+   - New solvers or clusterers must be implemented as infrastructure adapters in `crates/bss-engine/src/infrastructure/`.
 2. **Strict Compiler Governance**:
-   - `unsafe_code = "forbid"` is non-negotiable.
-   - No dead code or unhandled warnings. The lint tables in `Cargo.toml`, which are the source of truth:
+   - `unsafe_code = "forbid"` is non-negotiable for all workspace crates, and every `crates/*/Cargo.toml` member must inherit workspace lints via `[lints]` with `workspace = true`.
+   - No dead code or unhandled warnings. The workspace lint tables in `Cargo.toml`, which are the source of truth:
      ```toml
-     [lints.rust]
+     [workspace.lints.rust]
      unsafe_code = "forbid"
      missing_debug_implementations = "warn"
      unused_variables = "deny"
@@ -26,7 +26,7 @@ All contributions must respect these engineering standards:
      unreachable_code = "deny"
      unused_must_use = "deny"
 
-     [lints.clippy]
+     [workspace.lints.clippy]
      correctness = { level = "deny", priority = -1 }
      pedantic = { level = "warn", priority = -1 }
      # Result- and panic-doc sections would restate the error enums for every port method.
@@ -37,7 +37,7 @@ All contributions must respect these engineering standards:
      perf = { level = "warn", priority = -1 }
      style = { level = "warn", priority = -1 }
      ```
-   - All code must pass `cargo clippy -- -D warnings` and `cargo test`.
+   - All default-member crates must pass `cargo clippy -- -D warnings` and `cargo test`; on macOS, also run `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` to cover `bss-studio`.
 3. **Mechanical Sympathy & Sparsity**:
    - Avoid dense matrix allocations in inner search loops.
    - Use sparse lookups (`ReachabilityMap`, `PriorityBuckets`) so the model only contains reachable pairs.
@@ -125,7 +125,7 @@ Every number in the README comes from `benchmarks/paper-grid.json`, from `benchm
   ./target/release/bss-optimizer paper-grid --update-readme
   ```
   `paper-grid --from-file --update-readme` only re-renders the README from the stored file and runs no solver.
-* **When to run it**: after a change to the solver adapter (`src/infrastructure/solver/`), the optimize use case (`src/application/use_cases/optimize.rs`), the loader (`src/infrastructure/data_loader.rs`), an instance file in `data/`, the HiGHS version in `Cargo.lock`, or the crate version. The reasons are in [docs/adr/0001-benchmark-protocol.md](docs/adr/0001-benchmark-protocol.md).
+* **When to run it**: after a change to the solver adapter (`crates/bss-engine/src/infrastructure/solver/`), the optimize use case (`crates/bss-engine/src/application/use_cases/optimize.rs`), the loader (`crates/bss-engine/src/infrastructure/data_loader.rs`), an instance file in `data/`, the HiGHS version in `Cargo.lock`, or the crate version. The reasons are in [docs/adr/0001-benchmark-protocol.md](docs/adr/0001-benchmark-protocol.md).
 * **Health signal after merge**: the required check **Build, Test & Lint** on `master` and on every pull request. GitHub e-mails the owner when a run fails.
 * **When it is red**: `master` is fixed forward or reverted, in both cases by pull request. A gate is never disabled to get a change through.
 

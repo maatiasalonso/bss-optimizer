@@ -17,25 +17,25 @@ The project reimplements the method of **Cabrera-Guerrero et al. (2022)** (*Math
 When proposing or writing code, every AI agent MUST preserve the following architecture:
 
 ### A. Hexagonal Architecture (Ports & Adapters)
-* **Domain Layer (`src/domain/`)**: Pure domain logic and entities. **Zero dependencies** on external crates, I/O, database drivers, or CLI libraries.
-* **Application Layer (`src/application/`)**: Use cases and decoupled port interfaces (`ports/`). All coordination passes through `AssignmentSolverPort`, `SpatialClustererPort`, `CellLayoutPort`, and `RunRepositoryPort`.
-* **Infrastructure Layer (`src/infrastructure/`)**: Concrete technological adapters (HiGHS solver adapter, Balanced K-Means, SQLite repository, GeoJSON exporter).
-* **Presentation Layer (`src/presentation/`)**: CLI commands (`clap`) and terminal visualizations (`comfy-table`, `indicatif`).
+* **Domain Layer (`crates/bss-domain/`)**: Pure domain logic and entities. Depends only on `serde` for serialization traits; **zero dependencies** on solver, I/O, database drivers, GUI, or CLI libraries.
+* **Application Layer (`crates/bss-engine/src/application/`)**: Use cases and decoupled port interfaces (`ports/`). All coordination passes through `AssignmentSolverPort`, `SpatialClustererPort`, `CellLayoutPort`, and `RunRepositoryPort`.
+* **Infrastructure Layer (`crates/bss-engine/src/infrastructure/`)**: Concrete technological adapters (HiGHS solver adapter, Balanced K-Means, SQLite repository behind the default-on `sqlite` feature, GeoJSON exporter).
+* **Presentation Layer (`crates/bss-cli/src/presentation/` and `crates/bss-studio/`)**: CLI commands (`clap`) and terminal visualizations (`comfy-table`, `indicatif`) in `bss-cli`; macOS GPUI desktop shell in `bss-studio`.
 
 ```
-Presentation (CLI / UI)
+Presentation (`bss-cli` / `bss-studio`)
        │
        ▼
-Application (Use Cases)  ──►  Ports (Interfaces)
-       │                              ▲
-       ▼                              │
-Domain (Pure Business Logic)   Infrastructure (HiGHS / SQLite / GeoJSON)
+Application (`bss-engine`)  ──►  Ports (`application/ports/`)
+       │                                  ▲
+       ▼                                  │
+Domain (`bss-domain`)       Infrastructure (`bss-engine`)
 ```
 
 ### B. Strict Project Governance
-The following lints in `Cargo.toml` are strictly enforced by the compiler:
+The following workspace lints in `Cargo.toml` are strictly enforced by the compiler and inherited by every `crates/*/Cargo.toml` member via `[lints]` with `workspace = true`:
 ```toml
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
 unused_variables = "deny"
@@ -43,7 +43,7 @@ dead_code = "deny"
 unreachable_code = "deny"
 unused_must_use = "deny"
 
-[lints.clippy]
+[workspace.lints.clippy]
 correctness = { level = "deny", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 # Result- and panic-doc sections would restate the error enums for every port method.
@@ -55,9 +55,9 @@ perf = { level = "warn", priority = -1 }
 style = { level = "warn", priority = -1 }
 ```
 CI also runs `cargo clippy -- -D warnings`.
-* **NEVER** use `unsafe` code under any circumstances.
+* **NEVER** use `unsafe` code under any circumstances inside workspace crates.
 * **NEVER** leave dead code, unused imports, or unhandled compiler warnings.
-* Always run `cargo check` and `cargo test` before submitting changes.
+* Always run `cargo check` and `cargo test` before submitting changes (and `cargo clippy --workspace --all-targets -- -D warnings` / `cargo test --workspace` on macOS when touching `bss-studio`).
 
 ---
 
@@ -81,7 +81,7 @@ To prevent the "Primitive Obsession" code smell, the codebase uses strongly-type
 * ❌ **DO NOT** use 3-level dense nested loops (`for l in ... for k in ... for i in ...`). Always use `ReachabilityMap` and `PriorityBuckets`.
 * ❌ **DO NOT** hardcode $K=15$ districts anywhere in the logic. Always use dynamic $K$.
 * ❌ **DO NOT** allocate full $N \times N$ dense decision matrices inside inner optimization loops.
-* ❌ **DO NOT** import `rusqlite` or `good_lp` into `domain` or `application`.
+* ❌ **DO NOT** import `rusqlite` or `good_lp` into `crates/bss-domain/` or `crates/bss-engine/src/application/`.
 
 ---
 
@@ -98,6 +98,13 @@ cargo test
 
 # Build optimized release binary
 cargo build --release
+
+# Launch GPUI desktop studio on macOS (requires Xcode MetalToolchain: xcodebuild -downloadComponent MetalToolchain)
+cargo run -p bss-studio --release
+
+# Check all workspace crates including bss-studio (macOS)
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 
 # Run single optimization (e.g., K=12, 30 iterations)
 ./target/release/bss-optimizer run -k 12 --iterations 30 --method balanced
@@ -127,18 +134,18 @@ cargo run --release -- paper-grid --from-file --update-readme
 ## 5. Adding New Capabilities (Extension Guide)
 
 ### Adding a New Spatial Clustering Strategy
-1. Implement the `SpatialClustererPort` trait in `src/infrastructure/clustering/`:
+1. Implement the `SpatialClustererPort` trait in `crates/bss-engine/src/infrastructure/clustering/`:
    ```rust
    pub trait SpatialClustererPort: Send + Sync {
        fn algorithm_name(&self) -> &'static str;
        fn partition(&self, stations: &[Station], k: usize, seed: u64) -> Vec<Vec<StationIndex>>;
    }
    ```
-2. Register the new strategy in `MethodArg` in `src/presentation/cli.rs`.
-3. Inject the new adapter in `src/main.rs`.
+2. Register the new strategy in `MethodArg` in `crates/bss-cli/src/presentation/cli.rs`.
+3. Inject the new adapter in `crates/bss-cli/src/main.rs`.
 
 ### Adding a New Assignment Solver
-1. Implement the `AssignmentSolverPort` trait in `src/infrastructure/solver/`:
+1. Implement the `AssignmentSolverPort` trait in `crates/bss-engine/src/infrastructure/solver/`:
    ```rust
    pub trait AssignmentSolverPort: Send + Sync {
        fn solve(
@@ -155,7 +162,7 @@ cargo run --release -- paper-grid --from-file --update-readme
        }
    }
    ```
-   `time_limited_solve_count` has a default body, so a solver without a time limit need not implement it. The constraint checker `find_constraint_violations` (`src/domain/constraints.rs`) is independent of the solver: it decides feasibility from the districts alone.
+   `time_limited_solve_count` has a default body, so a solver without a time limit need not implement it. The constraint checker `find_constraint_violations` (`crates/bss-domain/src/constraints.rs`) is independent of the solver: it decides feasibility from the districts alone.
 2. Solvers MUST be thread-safe (`Send + Sync`) to allow parallel evaluations in Rayon.
 
 ---
